@@ -49,7 +49,8 @@ Haber completado la **[Parte 1](../workshop-piura-aws-docker-setup/README.md)**:
 
 ```bash
 docker images corre-piura                  # debe mostrar la imagen v1
-aws sts get-caller-identity                # la CLI tiene credenciales
+export AWS_PROFILE=workshop          # perfil del workshop
+aws sts get-caller-identity                # la CLI tiene credenciales (si falla: aws login --profile workshop)
 aws configure get region                   # debe decir us-east-2
 ```
 
@@ -112,8 +113,9 @@ Abre una terminal, entra a la carpeta de la app y define estas variables. **Si c
 > 🏷️ **Nombre de usuario:** todos tus recursos terminan en `-<username>`. La policy que tienes asignada solo te permite crear y gestionar los que terminan con tu propio nombre — no puedes tocar los de tus compañeros.
 
 ```bash
-cd <NOMBRE_DEL_REPO>/workshop-piura-ecs/app
+cd workshop-piura-ecs/app
 
+export AWS_PROFILE=workshop
 export AWS_REGION=us-east-2
 export ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 export USERNAME=$(aws sts get-caller-identity --query Arn --output text | cut -d'/' -f2)
@@ -123,7 +125,7 @@ export ECR_URI=$ECR_REGISTRY/corre-piura-$USERNAME
 echo "Usuario  : $USERNAME"
 echo "ECR URI  : $ECR_URI"
 # Usuario  : cherrera
-# ECR URI  : 123456789012.dkr.ecr.us-east-2.amazonaws.com/corre-piura-cherrera
+# ECR URI  : 564102503701.dkr.ecr.us-east-2.amazonaws.com/corre-piura-cherrera
 ```
 
 **Resumen de nombres** (`<username>` = tu usuario IAM, p.ej. `cherrera`):
@@ -291,7 +293,7 @@ La task definition es la "ficha técnica" de tu contenedor: qué imagen usar, cu
    - Task execution role: `ecsTaskExecutionRole-<username>`
 4. **Container – 1:**
    - Name: `corre-piura-<username>` · Essential: Yes
-   - Image URI: `<ACCOUNT_ID>.dkr.ecr.us-east-2.amazonaws.com/corre-piura-<username>:v1`
+   - Image URI: `564102503701.dkr.ecr.us-east-2.amazonaws.com/corre-piura-<username>:v1`
    - Port: `3000` TCP HTTP
    - Environment variable: `APP_VERSION` = `v1`
 5. **Logging → Amazon CloudWatch:**

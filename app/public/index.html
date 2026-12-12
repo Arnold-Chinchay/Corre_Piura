@@ -3,31 +3,33 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>Corre Piura</title>
+  <title>Corre Piura 🌊</title>
   <meta name="description" content="Corre Piura: escapa de la crecida del río saltando algarrobos, casas y burritos." />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥭</text></svg>" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <main class="wrap">
-    <header class="top">
-      <h1>Corre Piura <span class="wave">🌊</span></h1>
-      <button id="langBtn" class="lang" type="button" aria-label="Change language">EN</button>
-    </header>
+  <!-- Full-screen game stage -->
+  <div class="stage" id="stage">
+    <canvas id="game" aria-label="Corre Piura"></canvas>
 
-    <div class="stage" id="stage">
-      <canvas id="game" width="960" height="400" aria-label="Game"></canvas>
-
-      <div class="hud" id="hud" hidden>
-        <div><span data-i18n="meters">Metros</span>: <b id="hudMeters">0</b></div>
-        <div>🥭 <b id="hudMangos">0</b></div>
-        <div><span data-i18n="best">Récord</span>: <b id="hudBest">0</b></div>
-        <div class="danger"><span data-i18n="water">Agua</span> <span class="bar"><span id="dangerBar"></span></span></div>
+    <div class="hud" id="hud" hidden>
+      <div class="hud-left">
+        <span class="hud-item">📏 <b id="hudMeters">0</b> m</span>
+        <span class="hud-item">🥭 <b id="hudMangos">0</b></span>
+        <span class="hud-item">🏆 <b id="hudBest">0</b></span>
       </div>
+      <div class="hud-right danger">
+        <span data-i18n="water">Agua</span>
+        <span class="bar"><span id="dangerBar"></span></span>
+      </div>
+    </div>
 
-      <section class="overlay" id="startScreen">
-        <h2 data-i18n="subtitle">¡Escapa de la crecida del río Piura!</h2>
-        <p data-i18n="howto">Salta algarrobos, casas y burritos. Recoge mangos. Si chocas, el agua se acerca…</p>
+    <section class="overlay" id="startScreen">
+      <div class="overlay-box">
+        <h1>Corre Piura <span class="wave">🌊</span></h1>
+        <p class="subtitle" data-i18n="subtitle">¡Escapa de la crecida del río Piura!</p>
+        <p class="howto" data-i18n="howto">Salta algarrobos, casas y burritos. Recoge mangos. Si chocas, el agua se acerca…</p>
         <label class="field">
           <span data-i18n="name">Tu nombre</span>
           <input id="playerName" maxlength="20" autocomplete="off" placeholder="Piurano/a" />
@@ -37,28 +39,36 @@
           <button type="button" class="char" data-char="chica" role="radio" aria-checked="false">👧 <span data-i18n="girl">Muñequita</span></button>
         </div>
         <button id="playBtn" class="play" type="button" data-i18n="play">¡Jugar!</button>
-        <p class="keys" data-i18n="keys">Espacio / ↑ / toque = saltar (doble salto en el aire) · P = pausa</p>
-      </section>
+        <p class="keys" data-i18n="keys">Espacio / ↑ / toque = saltar · Doble salto en el aire · P = pausa</p>
+        <button id="langBtn" class="lang" type="button" aria-label="Change language">EN</button>
+      </div>
+    </section>
 
-      <section class="overlay" id="overScreen" hidden>
+    <section class="overlay" id="overScreen" hidden>
+      <div class="overlay-box">
         <h2 data-i18n="caught">¡Te alcanzó el agua!</h2>
         <p class="big"><span data-i18n="score">Puntaje</span>: <b id="finalScore">0</b></p>
-        <p><span id="finalMeters">0</span> m · 🥭 <span id="finalMangos">0</span></p>
+        <p><span id="finalMeters">0</span> m &nbsp;·&nbsp; 🥭 <span id="finalMangos">0</span></p>
         <p class="record" id="newRecord" hidden data-i18n="newRecord">¡Nuevo récord! 🎉</p>
         <button id="againBtn" class="play" type="button" data-i18n="again">Jugar otra vez</button>
-      </section>
+      </div>
+    </section>
 
-      <section class="overlay small" id="pauseScreen" hidden>
-        <h2 data-i18n="paused">Pausa</h2>
-      </section>
-    </div>
+    <section class="overlay small" id="pauseScreen" hidden>
+      <div class="overlay-box">
+        <h2 data-i18n="paused">⏸ Pausa</h2>
+        <p class="keys">Toca o presiona P para continuar</p>
+      </div>
+    </section>
+  </div>
 
-    <footer class="foot">
-      <span data-i18n="servedBy">Servido por el contenedor</span>
-      <code id="host">…</code> · <span id="version">…</span>
-      <span class="sep">·</span> AWS User Group Piura
-    </footer>
-  </main>
+  <!-- Footer info (small, below game) -->
+  <footer class="foot">
+    <span data-i18n="servedBy">Servido por</span>
+    <code id="host">…</code> · <span id="version">…</span>
+    <span>·</span> AWS User Group Piura
+  </footer>
+
   <script src="game.js"></script>
 </body>
 </html>
