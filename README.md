@@ -1,0 +1,604 @@
+# ☁️ Workshop Piura — Parte 2: Del contenedor a la nube
+
+> **AWS User Group Piura** · Speaker: Carolina Herrera Monteza
+> 🇬🇧 [English version](README.en.md)
+
+¡Tu contenedor ya funciona localmente! Ahora vamos a llevar el juego **Corre Piura 🌊** a AWS usando tres servicios:
+
+| Servicio | Para qué |
+|---|---|
+| **Amazon ECR** | Guardar tu imagen Docker en la nube |
+| **Amazon ECS + Fargate** | Correr el contenedor sin administrar servidores |
+| **Amazon CloudWatch** | Ver los logs y métricas de tu app |
+
+> 🌎 **Región:** todo el workshop se hace en **US East (Ohio) `us-east-2`**. Verifica **siempre** en la esquina superior derecha de la consola que diga **Ohio** antes de crear cualquier recurso.
+
+---
+
+## 📑 Contenido
+
+- [0. Prerrequisitos](#0-prerrequisitos)
+- [1. Arquitectura](#1-arquitectura)
+- [2. Variables de trabajo](#2-variables-de-trabajo)
+- [3. Security Group](#3-security-group) ← creado por el admin
+- [4. CloudWatch Log Group](#4-cloudwatch-log-group)
+- [5. Repositorio ECR](#5-repositorio-ecr)
+- [6. Cluster de ECS](#6-cluster-de-ecs)
+- [7. Rol de ejecución](#7-rol-de-ejecución)
+- [8. Task Definition](#8-task-definition)
+- [9. Servicio de ECS](#9-servicio-de-ecs)
+- [10. Subir la imagen y jugar](#10-subir-la-imagen-y-jugar)
+- [11. Amazon CloudWatch](#11-amazon-cloudwatch)
+- [12. Bonus: autocurarse y desplegar v2](#12-bonus-autocurarse-y-desplegar-v2)
+- [13. 🧹 Limpieza](#13--limpieza)
+- [14. Costos estimados](#14-costos-estimados)
+- [15. Solución de problemas](#15-solución-de-problemas)
+
+---
+
+## 0. Prerrequisitos
+
+Haber completado la **[Parte 1](../workshop-piura-aws-docker-setup/README.md)**:
+
+- [ ] Git, VS Code, Docker y AWS CLI v2 instalados
+- [ ] Cuenta de AWS activa y la AWS CLI configurada
+- [ ] El código del workshop descargado (`git clone`)
+- [ ] La imagen `corre-piura:v1` construida localmente (sección 5 de la Parte 1)
+
+**✅ Verifica antes de empezar:**
+
+```bash
+docker images corre-piura                  # debe mostrar la imagen v1
+aws sts get-caller-identity                # la CLI tiene credenciales
+aws configure get region                   # debe decir us-east-2
+```
+
+> 💡 **Windows:** usa **Git Bash** para todos los comandos.
+
+---
+
+## 1. Arquitectura
+
+Lo que vamos a construir:
+
+```mermaid
+flowchart TB
+    DEV["💻 Tu laptop\ndocker build / push"]
+    ECR["🗄️ Amazon ECR\ncorre-piura-&lt;username&gt;"]
+    SG["🔒 Security Group\ncorre-piura-sg-&lt;username&gt;\n(creado por el admin)"]
+    TASK["📦 Tarea Fargate\ncorre-piura:v1\nIP pública · puerto 3000"]
+    CW["📊 Amazon CloudWatch\n/ecs/corre-piura-&lt;username&gt;"]
+    PLAYER["🧑‍💻 Jugador\nhttp://&lt;IP&gt;:3000"]
+
+    DEV -->|docker push| ECR
+    ECR -->|docker pull| TASK
+    SG  -.-|protege| TASK
+    TASK -->|logs| CW
+    PLAYER -->|HTTP :3000| TASK
+
+    subgraph AWS["☁️ AWS · us-east-2 (Ohio) · VPC dev-default"]
+        ECR
+        SG
+        TASK
+        CW
+    end
+```
+
+**Flujo completo:**
+1. Tu laptop construye la imagen y hace `docker push` a ECR.
+2. ECS Fargate hace `docker pull` desde ECR y lanza la tarea.
+3. La tarea recibe tráfico directamente en su IP pública, puerto 3000.
+4. Los logs del contenedor van a CloudWatch automáticamente.
+
+| Pieza | Qué es | Analogía |
+|---|---|---|
+| **Amazon ECR** | Registro privado de imágenes Docker | La **despensa** donde guardas tus recetas |
+| **Cluster ECS** | Agrupación lógica de tus contenedores | La **cocina** del restaurante |
+| **Task Definition** | Ficha técnica del contenedor: imagen, CPU, RAM, puerto, logs | La **receta** con medidas exactas |
+| **Tarea (Task)** | Un contenedor corriendo | Un **plato** servido |
+| **Servicio ECS** | Mantiene la tarea corriendo y la reinicia si falla | El **jefe de cocina** |
+| **Fargate** | Corre tus tareas sin que administres servidores | La cocina **ya equipada** |
+| **Security Group** | Firewall de la tarea | El **portero** |
+| **CloudWatch** | Logs, métricas y alarmas | Las **cámaras** del restaurante |
+
+> 💡 **¿Por qué no hay Load Balancer?** Cada estudiante despliega una sola tarea con IP pública directa. Elimina el costo del ALB (~USD 0.03/hora) y hace la arquitectura más fácil de entender. En producción sí usarías un ALB.
+
+---
+
+## 2. Variables de trabajo
+
+Abre una terminal, entra a la carpeta de la app y define estas variables. **Si cierras la terminal, vuelve a ejecutarlas.**
+
+> 🏷️ **Nombre de usuario:** todos tus recursos terminan en `-<username>`. La policy que tienes asignada solo te permite crear y gestionar los que terminan con tu propio nombre — no puedes tocar los de tus compañeros.
+
+```bash
+cd <NOMBRE_DEL_REPO>/workshop-piura-ecs/app
+
+export AWS_REGION=us-east-2
+export ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+export USERNAME=$(aws sts get-caller-identity --query Arn --output text | cut -d'/' -f2)
+export ECR_REGISTRY=$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
+export ECR_URI=$ECR_REGISTRY/corre-piura-$USERNAME
+
+echo "Usuario  : $USERNAME"
+echo "ECR URI  : $ECR_URI"
+# Usuario  : cherrera
+# ECR URI  : 123456789012.dkr.ecr.us-east-2.amazonaws.com/corre-piura-cherrera
+```
+
+**Resumen de nombres** (`<username>` = tu usuario IAM, p.ej. `cherrera`):
+
+| Recurso | Nombre | Creado por |
+|---|---|---|
+| Security Group | `corre-piura-sg-<username>` | **Admin** ← ya existe |
+| Log Group | `/ecs/corre-piura-<username>` | Tú |
+| Repositorio ECR | `corre-piura-<username>` | Tú |
+| Cluster ECS | `workshop-piura-<username>` | Tú |
+| Rol de ejecución | `ecsTaskExecutionRole-<username>` | **Admin** ← ya existe |
+| Task Definition | `corre-piura-task-<username>` | Tú |
+| Contenedor | `corre-piura-<username>` | Tú |
+| Servicio ECS | `corre-piura-service-<username>` | Tú |
+
+> 📋 **Datos compartidos del workshop** — el admin te proporcionará estos valores al inicio:
+>
+> | Dato | Valor |
+> |---|---|
+> | Región | `us-east-2` (Ohio) |
+> | VPC | `dev-default` (`vpc-0f4e2fb6296e35bad`) |
+> | Security Group | `corre-piura-sg-<username>` (ya creado) |
+> | Rol de ejecución | `ecsTaskExecutionRole-<username>` (ya creado) |
+> | Consola AWS | `https://564102503701.signin.aws.amazon.com/console` |
+>
+> Con estos datos puedes completar la Task Definition y el Servicio sin crear esos recursos manualmente.
+
+---
+
+## 3. Security Group
+
+> ✅ **Este recurso ya lo creó el administrador del workshop.** Solo necesitas conocer su nombre: `corre-piura-sg-<username>`.
+
+Lo que hace: permite el tráfico TCP en el puerto **3000** desde cualquier IP de internet hacia tu tarea Fargate. También permite todo el tráfico de salida, que la tarea necesita para descargar la imagen de ECR.
+
+Para verificar que existe:
+
+```bash
+aws ec2 describe-security-groups \
+  --filters "Name=group-name,Values=corre-piura-sg-$USERNAME" \
+  --region $AWS_REGION \
+  --query 'SecurityGroups[0].{Name:GroupName,Id:GroupId}' --output table
+```
+
+---
+
+## 4. CloudWatch Log Group
+
+Aquí llegarán los logs de tu contenedor.
+
+**Consola:**
+1. **CloudWatch** → **Logs → Log groups** → **Create log group**.
+2. **Log group name:** `/ecs/corre-piura-<username>` (p.ej. `/ecs/corre-piura-cherrera`).
+3. **Retention setting:** `1 week`.
+4. **Create**.
+
+**CLI (alternativa):**
+```bash
+aws logs create-log-group \
+  --log-group-name /ecs/corre-piura-$USERNAME \
+  --region $AWS_REGION
+
+aws logs put-retention-policy \
+  --log-group-name /ecs/corre-piura-$USERNAME \
+  --retention-in-days 7 \
+  --region $AWS_REGION
+```
+
+![Crear Log Group](images/ecs-01-log-group.png)
+<!-- TODO imagen: CloudWatch > Create log group /ecs/corre-piura-cherrera con retención de 1 semana -->
+
+---
+
+## 5. Repositorio ECR
+
+Aquí guardarás tu imagen Docker.
+
+**Consola:**
+1. **Elastic Container Registry** → **Private registry → Repositories** → **Create repository**.
+2. **Repository name:** `corre-piura-<username>` (p.ej. `corre-piura-cherrera`).
+3. **Image tag mutability:** `Mutable`. **Encryption:** `AES-256`.
+4. **Create**.
+
+**CLI (alternativa):**
+```bash
+aws ecr create-repository \
+  --repository-name corre-piura-$USERNAME \
+  --image-tag-mutability MUTABLE \
+  --region $AWS_REGION
+```
+
+![Crear repositorio ECR](images/ecs-02-ecr-repo.png)
+<!-- TODO imagen: ECR > Create repository con el nombre corre-piura-cherrera -->
+
+---
+
+## 6. Cluster de ECS
+
+El cluster es la agrupación lógica donde correrá tu tarea.
+
+**Consola:**
+1. **Elastic Container Service** → **Clusters** → **Create cluster**.
+2. **Cluster name:** `workshop-piura-<username>` (p.ej. `workshop-piura-cherrera`).
+3. **Infrastructure:** solo **AWS Fargate (serverless)**.
+4. **Create**.
+
+**CLI (alternativa):**
+```bash
+aws ecs create-cluster \
+  --cluster-name workshop-piura-$USERNAME \
+  --region $AWS_REGION
+```
+
+![Crear cluster ECS](images/ecs-03-cluster.png)
+<!-- TODO imagen: ECS > Create cluster workshop-piura-cherrera con AWS Fargate -->
+
+> 💡 La consola de ECS usa CloudFormation por detrás. Puedes verlo en **CloudFormation → Stacks**.
+
+---
+
+## 7. Rol de ejecución
+
+ECS necesita un rol IAM para bajar la imagen de ECR y escribir logs en CloudWatch.
+
+**Consola:**
+1. **IAM** → **Roles** → **Create role**.
+2. **Trusted entity:** **AWS service** → **Elastic Container Service** → **Elastic Container Service Task**.
+3. **Permissions:** busca y marca **`AmazonECSTaskExecutionRolePolicy`**.
+4. **Role name:** `ecsTaskExecutionRole-<username>` (p.ej. `ecsTaskExecutionRole-cherrera`).
+5. **Create role**.
+
+**CLI (alternativa):**
+```bash
+# Crear el rol
+aws iam create-role \
+  --role-name ecsTaskExecutionRole-$USERNAME \
+  --assume-role-policy-document '{
+    "Version":"2012-10-17",
+    "Statement":[{
+      "Effect":"Allow",
+      "Principal":{"Service":"ecs-tasks.amazonaws.com"},
+      "Action":"sts:AssumeRole"
+    }]
+  }'
+
+# Adjuntar la policy
+aws iam attach-role-policy \
+  --role-name ecsTaskExecutionRole-$USERNAME \
+  --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+```
+
+---
+
+## 8. Task Definition
+
+La task definition es la "ficha técnica" de tu contenedor: qué imagen usar, cuánta CPU y RAM, qué puerto exponer y dónde escribir los logs.
+
+**Consola:**
+1. **ECS** → **Task definitions** → **Create new task definition**.
+2. **Task definition family:** `corre-piura-task-<username>`.
+3. **Infrastructure requirements:**
+   - Launch type: **AWS Fargate** · OS/Architecture: **Linux/X86_64**
+   - CPU: **0.25 vCPU** · Memory: **0.5 GB**
+   - Task role: *None*
+   - Task execution role: `ecsTaskExecutionRole-<username>`
+4. **Container – 1:**
+   - Name: `corre-piura-<username>` · Essential: Yes
+   - Image URI: `<ACCOUNT_ID>.dkr.ecr.us-east-2.amazonaws.com/corre-piura-<username>:v1`
+   - Port: `3000` TCP HTTP
+   - Environment variable: `APP_VERSION` = `v1`
+5. **Logging → Amazon CloudWatch:**
+   - `awslogs-group`: `/ecs/corre-piura-<username>`
+   - `awslogs-region`: `us-east-2`
+   - `awslogs-stream-prefix`: `ecs`
+   - Elimina `awslogs-create-group` si aparece.
+6. **Create**.
+
+**CLI (alternativa):**
+```bash
+aws ecs register-task-definition \
+  --family corre-piura-task-$USERNAME \
+  --requires-compatibilities FARGATE \
+  --network-mode awsvpc \
+  --cpu 256 --memory 512 \
+  --execution-role-arn arn:aws:iam::$ACCOUNT_ID:role/ecsTaskExecutionRole-$USERNAME \
+  --container-definitions "[{
+    \"name\": \"corre-piura-$USERNAME\",
+    \"image\": \"$ECR_URI:v1\",
+    \"essential\": true,
+    \"portMappings\": [{\"containerPort\": 3000, \"protocol\": \"tcp\", \"appProtocol\": \"http\"}],
+    \"environment\": [{\"name\": \"APP_VERSION\", \"value\": \"v1\"}],
+    \"logConfiguration\": {
+      \"logDriver\": \"awslogs\",
+      \"options\": {
+        \"awslogs-group\": \"/ecs/corre-piura-$USERNAME\",
+        \"awslogs-region\": \"$AWS_REGION\",
+        \"awslogs-stream-prefix\": \"ecs\"
+      }
+    }
+  }]" \
+  --region $AWS_REGION
+```
+
+![Task definition](images/ecs-04-taskdef.png)
+<!-- TODO imagen: Task definition con los valores del workshop -->
+
+---
+
+## 9. Servicio de ECS
+
+El servicio mantiene tu tarea corriendo. Si la tarea falla, la reinicia automáticamente.
+
+**Consola:**
+1. **ECS** → **Clusters** → `workshop-piura-<username>` → **Services** → **Create**.
+2. Task definition: `corre-piura-task-<username>` · Revision: la última.
+3. Service name: `corre-piura-service-<username>`.
+4. Compute: **Launch type → FARGATE** · Platform: **LATEST**.
+5. Deployment: **Replica** · Desired tasks: **1**.
+6. Networking:
+   - VPC: la **por defecto**
+   - Subnets: las **3 subnets públicas**
+   - Security group: quita `default`, elige **`corre-piura-sg-<username>`**
+   - Public IP: **Turned on** ⚠️
+7. Load balancing: **None**.
+8. **Create**.
+
+**CLI (alternativa):**
+```bash
+# Obtener el ID del security group
+SG_ID=$(aws ec2 describe-security-groups \
+  --filters "Name=group-name,Values=corre-piura-sg-$USERNAME" \
+  --region $AWS_REGION \
+  --query 'SecurityGroups[0].GroupId' --output text)
+
+# Obtener las subnets por defecto
+SUBNETS=$(aws ec2 describe-subnets \
+  --filters Name=defaultForAz,Values=true \
+  --region $AWS_REGION \
+  --query 'Subnets[].SubnetId' --output text | tr '\t' ',')
+
+aws ecs create-service \
+  --cluster workshop-piura-$USERNAME \
+  --service-name corre-piura-service-$USERNAME \
+  --task-definition corre-piura-task-$USERNAME \
+  --desired-count 1 \
+  --launch-type FARGATE \
+  --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG_ID],assignPublicIp=ENABLED}" \
+  --region $AWS_REGION
+```
+
+En **2 a 4 minutos** el servicio mostrará **1/1 tasks running**. ⏳
+
+![Crear servicio](images/ecs-05-service.png)
+<!-- TODO imagen: servicio corre-piura-service-cherrera con 1/1 tasks running -->
+
+---
+
+## 10. Subir la imagen y jugar
+
+Ahora que toda la infraestructura está lista, subimos la imagen y la tarea arranca automáticamente.
+
+### 10.1 Construir la imagen para la nube
+
+> ⚠️ Fargate corre en **x86_64 (amd64)**. Las Macs con Apple Silicon (M1–M4) producen imágenes **arm64** que fallan con `exec format error`. Siempre construye con `--platform linux/amd64`.
+
+```bash
+# Desde workshop-piura-ecs/app
+docker build --platform linux/amd64 -t corre-piura:v1 .
+```
+
+### 10.2 Login en ECR y push
+
+```bash
+aws ecr get-login-password --region $AWS_REGION \
+  | docker login --username AWS --password-stdin $ECR_REGISTRY
+
+docker tag corre-piura:v1 $ECR_URI:v1
+docker push $ECR_URI:v1
+```
+
+Debe aparecer `Login Succeeded` y luego las capas subiendo. ECS detecta la imagen automáticamente y lanza la tarea.
+
+### 10.3 Obtener la IP pública
+
+```bash
+TASK_ARN=$(aws ecs list-tasks \
+  --cluster workshop-piura-$USERNAME \
+  --region $AWS_REGION \
+  --query 'taskArns[0]' --output text)
+
+ENI=$(aws ecs describe-tasks \
+  --cluster workshop-piura-$USERNAME \
+  --tasks $TASK_ARN --region $AWS_REGION \
+  --query 'tasks[0].attachments[0].details[?name==`networkInterfaceId`].value' \
+  --output text)
+
+aws ec2 describe-network-interfaces \
+  --network-interface-ids $ENI --region $AWS_REGION \
+  --query 'NetworkInterfaces[0].Association.PublicIp' --output text
+```
+
+O desde la consola: **ECS → Clusters → `workshop-piura-<username>` → Tasks → abre la tarea → Public IP**.
+
+### 10.4 Jugar 🎮
+
+Abre **`http://<IP_PÚBLICA>:3000`** en el navegador (no https, el puerto es 3000).
+
+```bash
+curl http://<IP>:3000/health    # {"status":"ok"}
+curl http://<IP>:3000/api/info  # hostname y versión
+```
+
+**Comparte tu URL** con quien tengas al lado y compitan. 🏆
+
+> ⚠️ La IP cambia si la tarea se reinicia. Para el workshop es suficiente; en producción usarías un ALB con DNS fijo.
+
+![Corre Piura en AWS](images/ecs-06-game.png)
+<!-- TODO imagen: el juego abierto en http://<IP>:3000 -->
+
+---
+
+## 11. Amazon CloudWatch
+
+CloudWatch recibe los logs de tu contenedor automáticamente. Aquí tienes tres cosas que puedes explorar:
+
+### 11.1 Ver los logs en vivo
+
+**Consola:** CloudWatch → Log groups → `/ecs/corre-piura-<username>` → abre el log stream → verás `server_started`, los `http_request` de cada recarga y un `game_over` cada vez que termina una partida.
+
+**CLI:**
+```bash
+aws logs tail /ecs/corre-piura-$USERNAME --follow --region $AWS_REGION
+```
+
+### 11.2 🏆 Ranking con Logs Insights
+
+CloudWatch → **Logs Insights** → selecciona `/ecs/corre-piura-<username>` → rango **1h** → pega y ejecuta:
+
+```sql
+fields @timestamp, player, character, score, meters, mangos
+| filter event = "game_over"
+| sort score desc
+| limit 10
+```
+
+### 11.3 Métricas del servicio
+
+**ECS** → `workshop-piura-<username>` → `corre-piura-service-<username>` → pestaña **Health and metrics**: CPU y memoria en tiempo real.
+
+> 💡 **Para el speaker:** CloudWatch merece una sesión propia. Con los estudiantes puedes mostrar: (1) cómo leer un log stream y filtrar por evento, (2) Logs Insights para hacer preguntas al log sin saber regex, (3) crear una alarma cuando CPU sube sobre 80%, y (4) armar un dashboard con el ranking y la CPU en la misma vista. Son 15–20 minutos que los estudiantes recuerdan porque ven sus propios datos en tiempo real.
+
+---
+
+## 12. Bonus: autocurarse y desplegar v2
+
+### 12.1 Autocuración (self-healing)
+
+**ECS** → cluster → **Tasks** → selecciona la tarea → **Stop**. En segundos ECS lanza una nueva. 💪 La nueva tarea tendrá una IP diferente.
+
+### 12.2 Desplegar v2
+
+1. Cambia algo en `public/game.js` (p.ej. `const GRAVITY = 1600`).
+2. Construye y sube:
+
+```bash
+docker build --platform linux/amd64 -t corre-piura:v2 .
+docker tag corre-piura:v2 $ECR_URI:v2
+docker push $ECR_URI:v2
+```
+
+3. **ECS** → Task definitions → `corre-piura-task-<username>` → **Create new revision**: cambia el Image URI a `:v2` y `APP_VERSION` a `v2`.
+4. **ECS** → servicio → **Update service** → selecciona la nueva revisión → **Update**. 🚀
+
+---
+
+## 13. 🧹 Limpieza
+
+> 💸 Fargate cobra por hora. Elimina todo al terminar.
+
+**Opción A — CLI (más rápido):**
+
+```bash
+# 1. Eliminar el servicio
+aws ecs update-service \
+  --cluster workshop-piura-$USERNAME \
+  --service corre-piura-service-$USERNAME \
+  --desired-count 0 --region $AWS_REGION
+aws ecs delete-service \
+  --cluster workshop-piura-$USERNAME \
+  --service corre-piura-service-$USERNAME \
+  --force --region $AWS_REGION
+
+# 2. Eliminar el cluster
+aws ecs delete-cluster \
+  --cluster workshop-piura-$USERNAME \
+  --region $AWS_REGION
+
+# 3. Eliminar el repositorio ECR (con todas sus imágenes)
+aws ecr delete-repository \
+  --repository-name corre-piura-$USERNAME \
+  --force --region $AWS_REGION
+
+# 4. Eliminar el log group
+aws logs delete-log-group \
+  --log-group-name /ecs/corre-piura-$USERNAME \
+  --region $AWS_REGION
+
+# 5. Eliminar el rol IAM
+aws iam detach-role-policy \
+  --role-name ecsTaskExecutionRole-$USERNAME \
+  --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+aws iam delete-role \
+  --role-name ecsTaskExecutionRole-$USERNAME
+
+# 6. Eliminar la task definition (desregistrar todas las revisiones)
+for rev in $(aws ecs list-task-definitions \
+  --family-prefix corre-piura-task-$USERNAME \
+  --region $AWS_REGION --query 'taskDefinitionArns[]' --output text); do
+  aws ecs deregister-task-definition --task-definition $rev --region $AWS_REGION
+done
+```
+
+> ⚠️ El security group `corre-piura-sg-<username>` lo elimina el administrador del workshop.
+
+**Opción B — Consola** (en este orden):
+
+| # | Recurso | Dónde |
+|---|---|---|
+| 1 | Servicio `corre-piura-service-<username>` | ECS → cluster → Services → **Delete service** (marca *Force delete*) |
+| 2 | Cluster `workshop-piura-<username>` | ECS → Clusters → **Delete cluster** |
+| 3 | Repositorio ECR `corre-piura-<username>` | ECR → Repositories → **Delete** |
+| 4 | Log group `/ecs/corre-piura-<username>` | CloudWatch → Log groups → **Delete** |
+| 5 | Rol `ecsTaskExecutionRole-<username>` | IAM → Roles → **Delete** |
+| 6 | Task definition | ECS → Task definitions → revisiones → **Deregister** → **Delete** |
+
+---
+
+## 14. Costos estimados
+
+| Recurso | ≈ USD/hora |
+|---|---|
+| 1 tarea Fargate (0.25 vCPU, 0.5 GB) | ~0.012 |
+| IPv4 pública | ~0.005 |
+| ECR + CloudWatch Logs | ~0 |
+| **Total** | **≈ USD 0.017/hora** |
+
+Un workshop de 3 horas cuesta **≈ USD 0.05**. Si olvidas limpiar, son **≈ USD 12 al mes**.
+
+---
+
+## 15. Solución de problemas
+
+| Síntoma | Causa probable | Solución |
+|---|---|---|
+| `exec format error` en la tarea | Imagen arm64 en Fargate x86_64 | Reconstruye con `--platform linux/amd64` |
+| `CannotPullContainerError` | ECR vacío, IP pública desactivada o URI incorrecto | Verifica que hiciste push; revisa que Public IP esté activado y el URI exacto |
+| `ResourceInitializationError ... logs` | Nombre del log group incorrecto | Verifica que en la task definition diga `/ecs/corre-piura-<username>` exacto |
+| El navegador no carga | Puerto incorrecto o `https://` | Usa `http://<IP>:3000` exactamente |
+| `AccessDenied` al crear un recurso | El nombre no termina en `-<username>` | El nombre del recurso debe terminar en `-<username>` |
+| `AccessDenied` en la consola | Región incorrecta | Verifica que la consola diga **Ohio** arriba a la derecha |
+| `no basic auth credentials` en `docker push` | Login expirado (caduca a las 12h) | Repite el paso de login en ECR |
+| No puedes borrar el Security Group | La ENI de la tarea todavía existe | Espera 1–2 min después de borrar el servicio |
+
+---
+
+## 🎉 ¡Lo lograste!
+
+Llevaste una app **del código → al contenedor → a la nube**:
+
+- ✅ Imagen publicada en **Amazon ECR**
+- ✅ Contenedor corriendo en **Amazon ECS + Fargate**
+- ✅ Logs en **Amazon CloudWatch**
+
+**Siguientes pasos si quieres ir más lejos:** agregar un ALB con DNS fijo, HTTPS con ACM, auto scaling por CPU, CI/CD con GitHub Actions, o Infraestructura como Código con AWS CDK.
+
+⬅️ [Parte 1 — Del código al contenedor](../workshop-piura-aws-docker-setup/README.md)
+
+#AWSUserGroupPiura #AWSCommunity #AWS #Docker #Containers #AmazonECS
