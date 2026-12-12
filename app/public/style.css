@@ -13,7 +13,9 @@
 html, body {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
   background: var(--bg);
   color: var(--text);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -29,12 +31,13 @@ html, body {
   overflow: hidden;
 }
 
+/* Canvas keeps the game's aspect ratio (size set by game.js) and is centered:
+   fills the screen on phones/tablets/desktop with no stretching. */
 canvas {
   display: block;
-  width: 100%;
-  height: 100%;
   position: absolute;
   inset: 0;
+  margin: auto;
 }
 
 /* ── HUD ── */
@@ -46,7 +49,7 @@ canvas {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: clamp(6px, 2vw, 14px) clamp(10px, 3vw, 22px);
+  padding: max(clamp(6px, 2vw, 14px), env(safe-area-inset-top)) max(clamp(10px, 3vw, 22px), env(safe-area-inset-right)) clamp(6px, 2vw, 14px) max(clamp(10px, 3vw, 22px), env(safe-area-inset-left));
   font-size: clamp(0.75rem, 2.2vw, 1.1rem);
   font-weight: 600;
   text-shadow: 0 1px 3px rgba(0,0,0,0.8);
@@ -205,3 +208,47 @@ h2 { font-size: clamp(1.2rem, 4vw, 2rem); color: var(--accent); }
 
 /* Hide footer on tiny screens to maximize game space */
 @media (max-height: 500px) { .foot { display: none; } }
+
+
+/* ── Fullscreen button (HUD) ── */
+.fs {
+  pointer-events: auto;
+  font: inherit;
+  line-height: 1;
+  font-size: clamp(1rem, 3vw, 1.4rem);
+  min-width: 40px;
+  min-height: 40px;
+  background: rgba(10, 20, 38, 0.55);
+  color: var(--text);
+  border: 1px solid var(--muted);
+  border-radius: 10px;
+  cursor: pointer;
+  margin-left: 6px;
+}
+.fs[hidden] { display: none; }
+
+/* ── "Rotate your phone" notice (portrait phones) ── */
+.rotate {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  background: var(--bg);
+  font-size: 1.2rem;
+  font-weight: 700;
+  padding: 24px;
+}
+.rotate[hidden] { display: none; }
+.rotate .phone { display: block; font-size: 4rem; animation: rot 2s ease-in-out infinite; }
+@keyframes rot { 0%, 20% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+
+/* Short landscape phones: compact overlays so everything fits without scrolling */
+@media (max-height: 460px) {
+  .overlay { padding: 8px; overflow-y: auto; }
+  .overlay-box { gap: 6px; }
+  .howto { display: none; }
+  h1 { font-size: 1.5rem; }
+}

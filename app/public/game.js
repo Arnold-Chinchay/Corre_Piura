@@ -13,7 +13,7 @@
       keys: "Espacio / ↑ / toque = saltar  ·  Doble salto en el aire  ·  P = pausa",
       caught: "¡Te alcanzó el agua!", score: "Puntaje", newRecord: "¡Nuevo récord! 🎉",
       again: "Jugar otra vez", paused: "Pausa", servedBy: "Servido por",
-      local: "local", lang: "EN",
+      local: "local", lang: "EN", rotate: "Gira tu celular para jugar",
     },
     en: {
       meters: "Meters", best: "Best", water: "Water",
@@ -23,7 +23,7 @@
       keys: "Space / ↑ / tap = jump  ·  Double jump in mid-air  ·  P = pause",
       caught: "The water caught you!", score: "Score", newRecord: "New record! 🎉",
       again: "Play again", paused: "Paused", servedBy: "Served by",
-      local: "local", lang: "ES",
+      local: "local", lang: "ES", rotate: "Rotate your phone to play",
     },
   };
 
@@ -49,14 +49,36 @@
   const canvas = $("game");
   const ctx = canvas.getContext("2d");
 
-  // Logical game dimensions (never change — we scale via CSS)
-  const LW = 960;  // logical width
-  const LH = 480;  // logical height
-  canvas.width  = LW;
-  canvas.height = LH;
+  // Logical height is fixed; logical width adapts to the screen shape (phone,
+  // tablet, desktop) so the game fills the screen without stretching.
+  const LH = 480;
+  let LW = 960;
+  let HOME_X = Math.round(LW * 0.24);
+  const GROUND = Math.round(LH * 0.73);   // ≈352
 
-  const GROUND   = Math.round(LH * 0.73);   // ≈352
-  const HOME_X   = Math.round(LW * 0.24);   // ≈230
+  function resizeCanvas() {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    LW = Math.max(720, Math.min(1200, Math.round(LH * vw / vh)));
+    HOME_X = Math.round(LW * 0.24);
+    const scale = Math.min(vw / LW, vh / LH);          // CSS px per logical px
+    const cssW = Math.round(LW * scale), cssH = Math.round(LH * scale);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);   // sharp on retina
+    canvas.style.width = cssW + "px";
+    canvas.style.height = cssH + "px";
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    ctx.setTransform(canvas.width / LW, 0, 0, canvas.height / LH, 0, 0);
+    if (typeof S !== "undefined" && S.player && S.mode !== "play") S.player.x = HOME_X;
+    checkOrientation();
+  }
+
+  // Phones held upright: ask to rotate and pause an ongoing run
+  function checkOrientation() {
+    const portraitPhone = window.innerHeight > window.innerWidth && window.innerWidth < 700;
+    const el = document.getElementById("rotate");
+    if (el) el.hidden = !portraitPhone;
+    if (portraitPhone && typeof S !== "undefined" && S.mode === "play") togglePause();
+  }
   const WATER_START = 60;
   const GRAVITY  = 2300;
   const JUMP_V   = 800;
@@ -591,12 +613,40 @@
   });
   window.addEventListener("keyup", (e) => { if (JUMP_KEYS.has(e.code)) releaseJump(); });
 
-  canvas.addEventListener("pointerdown", (e) => { e.preventDefault(); jump(); });
-  canvas.addEventListener("pointerup", releaseJump);
+  $("stage").addEventListener("pointerdown", (e) => {
+    if (S.mode !== "play" || e.target.closest("button, input, a")) return;
+    e.preventDefault(); jump();
+  });
+  $("stage").addEventListener("pointerup", releaseJump);
+  window.addEventListener("resize", resizeCanvas);
+  window.addEventListener("orientationchange", () => setTimeout(resizeCanvas, 200));
+
+  // ─── Fullscreen (Fullscreen API; iPhone Safari lacks it → use "Add to Home Screen") ──
+  const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+  const canFs = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+  function enterFullscreen() {
+    if (fsEl() || !canFs) return;
+    const root = document.documentElement;
+    const p = (root.requestFullscreen || root.webkitRequestFullscreen).call(root);
+    Promise.resolve(p).then(() => {
+      try { screen.orientation && screen.orientation.lock && screen.orientation.lock("landscape").catch(() => {}); } catch {}
+    }).catch(() => {});
+  }
+  function toggleFullscreen() {
+    if (fsEl()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else enterFullscreen();
+  }
+  const fsBtn = $("fsBtn");
+  if (fsBtn) {
+    if (!canFs) fsBtn.hidden = true;
+    fsBtn.addEventListener("click", toggleFullscreen);
+  }
+  document.addEventListener("fullscreenchange", resizeCanvas);
+  document.addEventListener("webkitfullscreenchange", resizeCanvas);
   $("pauseScreen").addEventListener("pointerdown", togglePause);
   document.addEventListener("visibilitychange", () => { if (document.hidden && S.mode === "play") togglePause(); });
 
-  $("playBtn").addEventListener("click", startGame);
+  $("playBtn").addEventListener("click", () => { enterFullscreen(); startGame(); });
   $("againBtn").addEventListener("click", startGame);
   $("langBtn").addEventListener("click", () => {
     lang = lang === "es" ? "en" : "es";
@@ -642,5 +692,6 @@
     updateHud();
     requestAnimationFrame(frame);
   }
+  resizeCanvas();
   requestAnimationFrame(frame);
 })();

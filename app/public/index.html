@@ -2,7 +2,11 @@
 <html lang="es">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#1b2a41" />
   <title>Corre Piura 🌊</title>
   <meta name="description" content="Corre Piura: escapa de la crecida del río saltando algarrobos, casas y burritos." />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥭</text></svg>" />
@@ -22,6 +26,7 @@
       <div class="hud-right danger">
         <span data-i18n="water">Agua</span>
         <span class="bar"><span id="dangerBar"></span></span>
+        <button id="fsBtn" class="fs" type="button" aria-label="Pantalla completa" title="Pantalla completa">⛶</button>
       </div>
     </div>
 
@@ -60,6 +65,10 @@
         <p class="keys">Toca o presiona P para continuar</p>
       </div>
     </section>
+  </div>
+
+  <div class="rotate" id="rotate" hidden>
+    <div><span class="phone">📱</span><p data-i18n="rotate">Gira tu celular para jugar</p></div>
   </div>
 
   <!-- Footer info (small, below game) -->

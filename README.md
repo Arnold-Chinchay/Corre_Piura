@@ -20,11 +20,11 @@
 - [0. Prerrequisitos](#0-prerrequisitos)
 - [1. Arquitectura](#1-arquitectura)
 - [2. Variables de trabajo](#2-variables-de-trabajo)
-- [3. Security Group](#3-security-group) ← creado por el admin
+- [3. Security Group](#3-security-group) ← general, creado por el admin
 - [4. CloudWatch Log Group](#4-cloudwatch-log-group)
 - [5. Repositorio ECR](#5-repositorio-ecr)
 - [6. Cluster de ECS](#6-cluster-de-ecs)
-- [7. Rol de ejecución](#7-rol-de-ejecución)
+- [7. Rol de ejecución](#7-rol-de-ejecución) ← general, creado por el admin
 - [8. Task Definition](#8-task-definition)
 - [9. Servicio de ECS](#9-servicio-de-ecs)
 - [10. Subir la imagen y jugar](#10-subir-la-imagen-y-jugar)
@@ -33,6 +33,7 @@
 - [13. 🧹 Limpieza](#13--limpieza)
 - [14. Costos estimados](#14-costos-estimados)
 - [15. Solución de problemas](#15-solución-de-problemas)
+- [16. 🏆 Sube tu juego al Dashboard](#16--sube-tu-juego-al-dashboard)
 
 ---
 
@@ -66,7 +67,7 @@ Lo que vamos a construir:
 flowchart TB
     DEV["💻 Tu laptop\ndocker build / push"]
     ECR["🗄️ Amazon ECR\ncorre-piura-&lt;username&gt;"]
-    SG["🔒 Security Group\ncorre-piura-sg-&lt;username&gt;\n(creado por el admin)"]
+    SG["🔒 Security Group\nworkshop-piura-sg\n(general, creado por el admin)"]
     TASK["📦 Tarea Fargate\ncorre-piura:v1\nIP pública · puerto 3000"]
     CW["📊 Amazon CloudWatch\n/ecs/corre-piura-&lt;username&gt;"]
     PLAYER["🧑‍💻 Jugador\nhttp://&lt;IP&gt;:3000"]
@@ -132,11 +133,11 @@ echo "ECR URI  : $ECR_URI"
 
 | Recurso | Nombre | Creado por |
 |---|---|---|
-| Security Group | `corre-piura-sg-<username>` | **Admin** ← ya existe |
+| Security Group | `workshop-piura-sg` | **Admin** ← general, lo usan todos |
 | Log Group | `/ecs/corre-piura-<username>` | Tú |
 | Repositorio ECR | `corre-piura-<username>` | Tú |
 | Cluster ECS | `workshop-piura-<username>` | Tú |
-| Rol de ejecución | `ecsTaskExecutionRole-<username>` | **Admin** ← ya existe |
+| Rol de ejecución | `role-ecs-task-execution-workshop` | **Admin** ← general, lo usan todos |
 | Task Definition | `corre-piura-task-<username>` | Tú |
 | Contenedor | `corre-piura-<username>` | Tú |
 | Servicio ECS | `corre-piura-service-<username>` | Tú |
@@ -147,17 +148,19 @@ echo "ECR URI  : $ECR_URI"
 > |---|---|
 > | Región | `us-east-2` (Ohio) |
 > | VPC | `dev-default` (`vpc-0f4e2fb6296e35bad`) |
-> | Security Group | `corre-piura-sg-<username>` (ya creado) |
-> | Rol de ejecución | `ecsTaskExecutionRole-<username>` (ya creado) |
+> | Security Group (general) | `workshop-piura-sg` (ya creado, **lo usan todos**) |
+> | Rol de ejecución (general) | `role-ecs-task-execution-workshop` (ya creado, **lo usan todos**) |
 > | Consola AWS | `https://564102503701.signin.aws.amazon.com/console` |
 >
-> Con estos datos puedes completar la Task Definition y el Servicio sin crear esos recursos manualmente.
+> 🔑 El **Security Group** y el **Rol de ejecución** son **uno solo para todo el workshop**: no los creas ni los modificas, solo los **usas** en tu Task Definition y en tu Servicio. Tu usuario no tiene permiso para crear ni cambiar estos dos recursos.
+>
+> Con estos datos puedes completar la Task Definition y el Servicio.
 
 ---
 
 ## 3. Security Group
 
-> ✅ **Este recurso ya lo creó el administrador del workshop.** Solo necesitas conocer su nombre: `corre-piura-sg-<username>`.
+> ✅ **Este recurso ya lo creó el administrador y es el mismo para todos los participantes.** Solo necesitas conocer su nombre: `workshop-piura-sg`. No lo crees ni lo modifiques.
 
 Lo que hace: permite el tráfico TCP en el puerto **3000** desde cualquier IP de internet hacia tu tarea Fargate. También permite todo el tráfico de salida, que la tarea necesita para descargar la imagen de ECR.
 
@@ -165,7 +168,7 @@ Para verificar que existe:
 
 ```bash
 aws ec2 describe-security-groups \
-  --filters "Name=group-name,Values=corre-piura-sg-$IAM_USER" \
+  --filters "Name=group-name,Values=workshop-piura-sg" \
   --region $AWS_REGION \
   --query 'SecurityGroups[0].{Name:GroupName,Id:GroupId}' --output table
 ```
@@ -250,31 +253,14 @@ aws ecs create-cluster \
 
 ECS necesita un rol IAM para bajar la imagen de ECR y escribir logs en CloudWatch.
 
-**Consola:**
-1. **IAM** → **Roles** → **Create role**.
-2. **Trusted entity:** **AWS service** → **Elastic Container Service** → **Elastic Container Service Task**.
-3. **Permissions:** busca y marca **`AmazonECSTaskExecutionRolePolicy`**.
-4. **Role name:** `ecsTaskExecutionRole-<username>` (p.ej. `ecsTaskExecutionRole-cherrera`).
-5. **Create role**.
+> ✅ **Este rol ya lo creó el administrador y es el mismo para todos los participantes:** `role-ecs-task-execution-workshop`. No lo crees ni lo modifiques: solo lo **usas** en tu Task Definition (sección 8).
 
-**CLI (alternativa):**
+Para verificar que existe y ver su ARN:
+
 ```bash
-# Crear el rol
-aws iam create-role \
-  --role-name ecsTaskExecutionRole-$IAM_USER \
-  --assume-role-policy-document '{
-    "Version":"2012-10-17",
-    "Statement":[{
-      "Effect":"Allow",
-      "Principal":{"Service":"ecs-tasks.amazonaws.com"},
-      "Action":"sts:AssumeRole"
-    }]
-  }'
-
-# Adjuntar la policy
-aws iam attach-role-policy \
-  --role-name ecsTaskExecutionRole-$IAM_USER \
-  --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+aws iam get-role --role-name role-ecs-task-execution-workshop \
+  --query 'Role.Arn' --output text
+# arn:aws:iam::564102503701:role/role-ecs-task-execution-workshop
 ```
 
 ---
@@ -290,7 +276,7 @@ La task definition es la "ficha técnica" de tu contenedor: qué imagen usar, cu
    - Launch type: **AWS Fargate** · OS/Architecture: **Linux/X86_64**
    - CPU: **0.25 vCPU** · Memory: **0.5 GB**
    - Task role: *None*
-   - Task execution role: `ecsTaskExecutionRole-<username>`
+   - Task execution role: `role-ecs-task-execution-workshop`
 4. **Container – 1:**
    - Name: `corre-piura-<username>` · Essential: Yes
    - Image URI: `564102503701.dkr.ecr.us-east-2.amazonaws.com/corre-piura-<username>:v1`
@@ -310,7 +296,7 @@ aws ecs register-task-definition \
   --requires-compatibilities FARGATE \
   --network-mode awsvpc \
   --cpu 256 --memory 512 \
-  --execution-role-arn arn:aws:iam::$ACCOUNT_ID:role/ecsTaskExecutionRole-$IAM_USER \
+  --execution-role-arn arn:aws:iam::$ACCOUNT_ID:role/role-ecs-task-execution-workshop \
   --container-definitions "[{
     \"name\": \"corre-piura-$IAM_USER\",
     \"image\": \"$ECR_URI:v1\",
@@ -347,7 +333,7 @@ El servicio mantiene tu tarea corriendo. Si la tarea falla, la reinicia automát
 6. Networking:
    - VPC: la **por defecto**
    - Subnets: las **3 subnets públicas**
-   - Security group: quita `default`, elige **`corre-piura-sg-<username>`**
+   - Security group: quita `default`, elige **`workshop-piura-sg`**
    - Public IP: **Turned on** ⚠️
 7. Load balancing: **None**.
 8. **Create**.
@@ -356,7 +342,7 @@ El servicio mantiene tu tarea corriendo. Si la tarea falla, la reinicia automát
 ```bash
 # Obtener el ID del security group
 SG_ID=$(aws ec2 describe-security-groups \
-  --filters "Name=group-name,Values=corre-piura-sg-$IAM_USER" \
+  --filters "Name=group-name,Values=workshop-piura-sg" \
   --region $AWS_REGION \
   --query 'SecurityGroups[0].GroupId' --output text)
 
@@ -589,14 +575,7 @@ aws logs delete-log-group \
   --log-group-name /ecs/corre-piura-$IAM_USER \
   --region $AWS_REGION
 
-# 5. Eliminar el rol IAM
-aws iam detach-role-policy \
-  --role-name ecsTaskExecutionRole-$IAM_USER \
-  --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
-aws iam delete-role \
-  --role-name ecsTaskExecutionRole-$IAM_USER
-
-# 6. Eliminar la task definition (desregistrar todas las revisiones)
+# 5. Eliminar la task definition (desregistrar todas las revisiones)
 for rev in $(aws ecs list-task-definitions \
   --family-prefix corre-piura-task-$IAM_USER \
   --region $AWS_REGION --query 'taskDefinitionArns[]' --output text); do
@@ -604,7 +583,7 @@ for rev in $(aws ecs list-task-definitions \
 done
 ```
 
-> ⚠️ El security group `corre-piura-sg-<username>` lo elimina el administrador del workshop.
+> ℹ️ **No borres** el security group `workshop-piura-sg` ni el rol `role-ecs-task-execution-workshop`: son generales y los usan todos. El administrador los elimina al final del workshop.
 
 **Opción B — Consola** (en este orden):
 
@@ -614,8 +593,7 @@ done
 | 2 | Cluster `workshop-piura-<username>` | ECS → Clusters → **Delete cluster** |
 | 3 | Repositorio ECR `corre-piura-<username>` | ECR → Repositories → **Delete** |
 | 4 | Log group `/ecs/corre-piura-<username>` | CloudWatch → Log groups → **Delete** |
-| 5 | Rol `ecsTaskExecutionRole-<username>` | IAM → Roles → **Delete** |
-| 6 | Task definition | ECS → Task definitions → revisiones → **Deregister** → **Delete** |
+| 5 | Task definition | ECS → Task definitions → revisiones → **Deregister** → **Delete** |
 
 ---
 
@@ -643,7 +621,27 @@ Un workshop de 3 horas cuesta **≈ USD 0.05**. Si olvidas limpiar, son **≈ US
 | `AccessDenied` al crear un recurso | El nombre no termina en `-<username>` | El nombre del recurso debe terminar en `-<username>` |
 | `AccessDenied` en la consola | Región incorrecta | Verifica que la consola diga **Ohio** arriba a la derecha |
 | `no basic auth credentials` en `docker push` | Login expirado (caduca a las 12h) | Repite el paso de login en ECR |
-| No puedes borrar el Security Group | La ENI de la tarea todavía existe | Espera 1–2 min después de borrar el servicio |
+| `AccessDeniedException ... iam:PassRole` al crear la task definition | Usaste otro rol | Usa exactamente `role-ecs-task-execution-workshop` (el rol general) |
+
+---
+
+## 16. 🏆 Sube tu juego al Dashboard
+
+¡Tu juego ya está en la nube! Ahora muéstraselo a todos en el **Dashboard del workshop**:
+
+### 👉 [Abrir el Dashboard — Corre Piura](http://workshop-piura-dashboard-564102503701.s3-website.us-east-2.amazonaws.com)
+
+1. Obtén la URL de tu juego: `http://<IP-PÚBLICA>:3000` (la IP de la [sección 10.3](#103-obtener-la-ip-pública)).
+2. Abre el Dashboard y completa el formulario **¡Agrega tu despliegue!**:
+   - **Tu usuario IAM:** el mismo que usaste en el workshop (por ejemplo `cherrera`).
+   - **URL de tu juego:** `http://<IP-PÚBLICA>:3000`
+   - **Estado:** ⏳ *En Progreso* mientras terminas, ✅ *Terminado* cuando ya lo tengas funcionando.
+3. Haz clic en **🎉 ¡Únete al leaderboard!** — ¡salen fuegos artificiales! 🎆
+4. Entra a los juegos de tus compañeros y vota ❤️ el que más te guste.
+
+**¿Te equivocaste o cambió tu IP?** (cambia cada vez que se crea una tarea nueva, por ejemplo después de [actualizar el juego](#122-actualizar-el-juego-desplegar-una-nueva-versión)): en tu tarjeta usa ✏️ para editar la URL o el estado y 🗑️ para borrarla.
+
+> ⚠️ **No hagas la [limpieza (sección 13)](#13--limpieza) todavía.** Si borras tu servicio, el enlace de tu juego deja de funcionar y tus compañeros no podrán jugarlo ni votarlo. Primero participa en la votación y haz la limpieza al final.
 
 ---
 
