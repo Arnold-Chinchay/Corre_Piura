@@ -118,11 +118,11 @@ cd workshop-piura-ecs/app
 export AWS_PROFILE=workshop
 export AWS_REGION=us-east-2
 export ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-export USERNAME=$(aws sts get-caller-identity --query Arn --output text | cut -d'/' -f2)
+export IAM_USER=$(aws sts get-caller-identity --query Arn --output text | cut -d'/' -f2)
 export ECR_REGISTRY=$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
-export ECR_URI=$ECR_REGISTRY/corre-piura-$USERNAME
+export ECR_URI=$ECR_REGISTRY/corre-piura-$IAM_USER
 
-echo "Usuario  : $USERNAME"
+echo "Usuario  : $IAM_USER"
 echo "ECR URI  : $ECR_URI"
 # Usuario  : cherrera
 # ECR URI  : 564102503701.dkr.ecr.us-east-2.amazonaws.com/corre-piura-cherrera
@@ -165,7 +165,7 @@ Para verificar que existe:
 
 ```bash
 aws ec2 describe-security-groups \
-  --filters "Name=group-name,Values=corre-piura-sg-$USERNAME" \
+  --filters "Name=group-name,Values=corre-piura-sg-$IAM_USER" \
   --region $AWS_REGION \
   --query 'SecurityGroups[0].{Name:GroupName,Id:GroupId}' --output table
 ```
@@ -185,11 +185,11 @@ Aquí llegarán los logs de tu contenedor.
 **CLI (alternativa):**
 ```bash
 aws logs create-log-group \
-  --log-group-name /ecs/corre-piura-$USERNAME \
+  --log-group-name /ecs/corre-piura-$IAM_USER \
   --region $AWS_REGION
 
 aws logs put-retention-policy \
-  --log-group-name /ecs/corre-piura-$USERNAME \
+  --log-group-name /ecs/corre-piura-$IAM_USER \
   --retention-in-days 7 \
   --region $AWS_REGION
 ```
@@ -212,7 +212,7 @@ Aquí guardarás tu imagen Docker.
 **CLI (alternativa):**
 ```bash
 aws ecr create-repository \
-  --repository-name corre-piura-$USERNAME \
+  --repository-name corre-piura-$IAM_USER \
   --image-tag-mutability MUTABLE \
   --region $AWS_REGION
 ```
@@ -235,7 +235,7 @@ El cluster es la agrupación lógica donde correrá tu tarea.
 **CLI (alternativa):**
 ```bash
 aws ecs create-cluster \
-  --cluster-name workshop-piura-$USERNAME \
+  --cluster-name workshop-piura-$IAM_USER \
   --region $AWS_REGION
 ```
 
@@ -261,7 +261,7 @@ ECS necesita un rol IAM para bajar la imagen de ECR y escribir logs en CloudWatc
 ```bash
 # Crear el rol
 aws iam create-role \
-  --role-name ecsTaskExecutionRole-$USERNAME \
+  --role-name ecsTaskExecutionRole-$IAM_USER \
   --assume-role-policy-document '{
     "Version":"2012-10-17",
     "Statement":[{
@@ -273,7 +273,7 @@ aws iam create-role \
 
 # Adjuntar la policy
 aws iam attach-role-policy \
-  --role-name ecsTaskExecutionRole-$USERNAME \
+  --role-name ecsTaskExecutionRole-$IAM_USER \
   --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
 ```
 
@@ -306,13 +306,13 @@ La task definition es la "ficha técnica" de tu contenedor: qué imagen usar, cu
 **CLI (alternativa):**
 ```bash
 aws ecs register-task-definition \
-  --family corre-piura-task-$USERNAME \
+  --family corre-piura-task-$IAM_USER \
   --requires-compatibilities FARGATE \
   --network-mode awsvpc \
   --cpu 256 --memory 512 \
-  --execution-role-arn arn:aws:iam::$ACCOUNT_ID:role/ecsTaskExecutionRole-$USERNAME \
+  --execution-role-arn arn:aws:iam::$ACCOUNT_ID:role/ecsTaskExecutionRole-$IAM_USER \
   --container-definitions "[{
-    \"name\": \"corre-piura-$USERNAME\",
+    \"name\": \"corre-piura-$IAM_USER\",
     \"image\": \"$ECR_URI:v1\",
     \"essential\": true,
     \"portMappings\": [{\"containerPort\": 3000, \"protocol\": \"tcp\", \"appProtocol\": \"http\"}],
@@ -320,7 +320,7 @@ aws ecs register-task-definition \
     \"logConfiguration\": {
       \"logDriver\": \"awslogs\",
       \"options\": {
-        \"awslogs-group\": \"/ecs/corre-piura-$USERNAME\",
+        \"awslogs-group\": \"/ecs/corre-piura-$IAM_USER\",
         \"awslogs-region\": \"$AWS_REGION\",
         \"awslogs-stream-prefix\": \"ecs\"
       }
@@ -356,7 +356,7 @@ El servicio mantiene tu tarea corriendo. Si la tarea falla, la reinicia automát
 ```bash
 # Obtener el ID del security group
 SG_ID=$(aws ec2 describe-security-groups \
-  --filters "Name=group-name,Values=corre-piura-sg-$USERNAME" \
+  --filters "Name=group-name,Values=corre-piura-sg-$IAM_USER" \
   --region $AWS_REGION \
   --query 'SecurityGroups[0].GroupId' --output text)
 
@@ -367,9 +367,9 @@ SUBNETS=$(aws ec2 describe-subnets \
   --query 'Subnets[].SubnetId' --output text | tr '\t' ',')
 
 aws ecs create-service \
-  --cluster workshop-piura-$USERNAME \
-  --service-name corre-piura-service-$USERNAME \
-  --task-definition corre-piura-task-$USERNAME \
+  --cluster workshop-piura-$IAM_USER \
+  --service-name corre-piura-service-$IAM_USER \
+  --task-definition corre-piura-task-$IAM_USER \
   --desired-count 1 \
   --launch-type FARGATE \
   --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG_ID],assignPublicIp=ENABLED}" \
@@ -412,12 +412,12 @@ Debe aparecer `Login Succeeded` y luego las capas subiendo. ECS detecta la image
 
 ```bash
 TASK_ARN=$(aws ecs list-tasks \
-  --cluster workshop-piura-$USERNAME \
+  --cluster workshop-piura-$IAM_USER \
   --region $AWS_REGION \
   --query 'taskArns[0]' --output text)
 
 ENI=$(aws ecs describe-tasks \
-  --cluster workshop-piura-$USERNAME \
+  --cluster workshop-piura-$IAM_USER \
   --tasks $TASK_ARN --region $AWS_REGION \
   --query 'tasks[0].attachments[0].details[?name==`networkInterfaceId`].value' \
   --output text)
@@ -457,7 +457,7 @@ CloudWatch recibe los logs de tu contenedor automáticamente. Aquí tienes tres 
 
 **CLI:**
 ```bash
-aws logs tail /ecs/corre-piura-$USERNAME --follow --region $AWS_REGION
+aws logs tail /ecs/corre-piura-$IAM_USER --follow --region $AWS_REGION
 ```
 
 ### 11.2 🏆 Ranking con Logs Insights
@@ -485,19 +485,75 @@ fields @timestamp, player, character, score, meters, mangos
 
 **ECS** → cluster → **Tasks** → selecciona la tarea → **Stop**. En segundos ECS lanza una nueva. 💪 La nueva tarea tendrá una IP diferente.
 
-### 12.2 Desplegar v2
+### 12.2 Actualizar el juego (desplegar una nueva versión)
 
-1. Cambia algo en `public/game.js` (p.ej. `const GRAVITY = 1600`).
-2. Construye y sube:
+Cada vez que cambies algo del juego (por ejemplo en `public/game.js`) repites **los mismos 4 pasos**. Usa una etiqueta nueva en cada versión: `v2`, `v3`, `v4`… (nunca repitas una).
+
+> 💡 **Si cerraste la terminal**, primero vuelve a ejecutar los comandos de la [sección 2](#2-variables-de-trabajo) (incluye `export AWS_PROFILE=workshop`) y, si pasaron horas, `aws login --profile workshop`.
+
+**Paso 1 — Elige la versión nueva**
 
 ```bash
-docker build --platform linux/amd64 -t corre-piura:v2 .
-docker tag corre-piura:v2 $ECR_URI:v2
-docker push $ECR_URI:v2
+export TAG=v2          # la próxima vez: v3, v4...
 ```
 
-3. **ECS** → Task definitions → `corre-piura-task-<username>` → **Create new revision**: cambia el Image URI a `:v2` y `APP_VERSION` a `v2`.
-4. **ECS** → servicio → **Update service** → selecciona la nueva revisión → **Update**. 🚀
+**Paso 2 — Construir y subir la imagen** (desde `workshop-piura-ecs/app`)
+
+```bash
+docker build --platform linux/amd64 -t corre-piura:$TAG .
+
+aws ecr get-login-password --region $AWS_REGION \
+  | docker login --username AWS --password-stdin $ECR_REGISTRY
+
+docker tag corre-piura:$TAG $ECR_URI:$TAG
+docker push $ECR_URI:$TAG
+```
+
+**✅ Verifica:** el push termina con `digest: sha256:...`.
+
+**Paso 3 — Crear una nueva revisión de la task definition con la imagen nueva**
+
+```bash
+aws ecs describe-task-definition \
+  --task-definition corre-piura-task-$IAM_USER --region $AWS_REGION \
+  --query 'taskDefinition.{family:family,networkMode:networkMode,requiresCompatibilities:requiresCompatibilities,cpu:cpu,memory:memory,executionRoleArn:executionRoleArn,containerDefinitions:containerDefinitions}' \
+  --output json > task-def.json
+
+# cambia la etiqueta de la imagen y APP_VERSION al nuevo $TAG
+sed -e "s|\(corre-piura-$IAM_USER\):v[0-9]*|\1:$TAG|" \
+    -e "s|\"value\": \"v[0-9]*\"|\"value\": \"$TAG\"|" \
+    task-def.json > task-def-new.json
+
+aws ecs register-task-definition --region $AWS_REGION \
+  --cli-input-json file://task-def-new.json \
+  --query 'taskDefinition.taskDefinitionArn' --output text
+```
+
+**✅ Verifica:** imprime un ARN que termina en `corre-piura-task-<username>:2` (el número de revisión sube en cada versión).
+
+> 🖱️ **¿Prefieres la consola?** ECS → Task definitions → `corre-piura-task-<username>` → **Create new revision** → cambia el *Image URI* a `...:v2` y la variable `APP_VERSION` a `v2` → **Create**.
+
+**Paso 4 — Actualizar el servicio y esperar**
+
+```bash
+aws ecs update-service --region $AWS_REGION \
+  --cluster workshop-piura-$IAM_USER \
+  --service corre-piura-service-$IAM_USER \
+  --task-definition corre-piura-task-$IAM_USER \
+  --force-new-deployment --query 'service.serviceName' --output text
+
+aws ecs wait services-stable --region $AWS_REGION \
+  --cluster workshop-piura-$IAM_USER \
+  --services corre-piura-service-$IAM_USER
+```
+
+El comando `wait` termina cuando la tarea nueva ya está corriendo (1–3 minutos).
+
+**Paso 5 — Obtener la nueva IP y jugar**
+
+La tarea nueva tiene **otra IP pública**. Repite los comandos de la [sección 10.3](#103-obtener-la-ip-pública) y abre `http://<IP>:3000`. Haz recarga forzada (**Cmd/Ctrl + Shift + R**) para no ver la versión anterior en caché.
+
+> 🔙 **¿Salió mal?** Vuelve a la versión anterior con `export TAG=v1` y repite los pasos 3 y 4: la imagen `v1` sigue guardada en ECR.
 
 ---
 
@@ -510,39 +566,39 @@ docker push $ECR_URI:v2
 ```bash
 # 1. Eliminar el servicio
 aws ecs update-service \
-  --cluster workshop-piura-$USERNAME \
-  --service corre-piura-service-$USERNAME \
+  --cluster workshop-piura-$IAM_USER \
+  --service corre-piura-service-$IAM_USER \
   --desired-count 0 --region $AWS_REGION
 aws ecs delete-service \
-  --cluster workshop-piura-$USERNAME \
-  --service corre-piura-service-$USERNAME \
+  --cluster workshop-piura-$IAM_USER \
+  --service corre-piura-service-$IAM_USER \
   --force --region $AWS_REGION
 
 # 2. Eliminar el cluster
 aws ecs delete-cluster \
-  --cluster workshop-piura-$USERNAME \
+  --cluster workshop-piura-$IAM_USER \
   --region $AWS_REGION
 
 # 3. Eliminar el repositorio ECR (con todas sus imágenes)
 aws ecr delete-repository \
-  --repository-name corre-piura-$USERNAME \
+  --repository-name corre-piura-$IAM_USER \
   --force --region $AWS_REGION
 
 # 4. Eliminar el log group
 aws logs delete-log-group \
-  --log-group-name /ecs/corre-piura-$USERNAME \
+  --log-group-name /ecs/corre-piura-$IAM_USER \
   --region $AWS_REGION
 
 # 5. Eliminar el rol IAM
 aws iam detach-role-policy \
-  --role-name ecsTaskExecutionRole-$USERNAME \
+  --role-name ecsTaskExecutionRole-$IAM_USER \
   --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
 aws iam delete-role \
-  --role-name ecsTaskExecutionRole-$USERNAME
+  --role-name ecsTaskExecutionRole-$IAM_USER
 
 # 6. Eliminar la task definition (desregistrar todas las revisiones)
 for rev in $(aws ecs list-task-definitions \
-  --family-prefix corre-piura-task-$USERNAME \
+  --family-prefix corre-piura-task-$IAM_USER \
   --region $AWS_REGION --query 'taskDefinitionArns[]' --output text); do
   aws ecs deregister-task-definition --task-definition $rev --region $AWS_REGION
 done
