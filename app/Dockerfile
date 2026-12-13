@@ -9,13 +9,14 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 # 4) Copiamos el resto del código
-COPY server.js ./
+COPY server.js leaderboard.js ./
 COPY public ./public
+RUN mkdir -p .data && chown node:node .data
 
 # 5) Variables de entorno por defecto
 ENV NODE_ENV=production \
     PORT=3000 \
-    APP_VERSION=v1
+    APP_VERSION=v2.1
 
 # 6) Puerto en el que escucha la app (documentación)
 EXPOSE 3000

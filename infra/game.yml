@@ -1,0 +1,113 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Corre Piura - public HTTPS game and personal records
+Parameters:
+  Bucket:
+    Type: String
+  ObjectKey:
+    Type: String
+    AllowedPattern: 'releases/[a-f0-9]{64}\.zip'
+Resources:
+  Scores:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: playerId, AttributeType: S }
+        - { AttributeName: board, AttributeType: S }
+        - { AttributeName: rankKey, AttributeType: S }
+      KeySchema:
+        - { AttributeName: playerId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: byScore
+          KeySchema:
+            - { AttributeName: board, KeyType: HASH }
+            - { AttributeName: rankKey, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}'
+      RetentionInDays: 7
+  GameRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: GameRecords
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ['dynamodb:GetItem', 'dynamodb:UpdateItem']
+                Resource: !GetAtt Scores.Arn
+              - Effect: Allow
+                Action: dynamodb:Query
+                Resource: !Sub '${Scores.Arn}/index/byScore'
+              - Effect: Allow
+                Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+                Resource: !GetAtt Logs.Arn
+  Game:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Ref AWS::StackName
+      Runtime: nodejs24.x
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 10
+      Handler: server.handler
+      Role: !GetAtt GameRole.Arn
+      Code:
+        S3Bucket: !Ref Bucket
+        S3Key: !Ref ObjectKey
+      Environment:
+        Variables:
+          SCORES_TABLE: !Ref Scores
+          APP_VERSION: v2.1
+          NODE_ENV: production
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Ref AWS::StackName
+      ProtocolType: HTTP
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt Game.Arn
+      PayloadFormatVersion: '2.0'
+  Invoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Game
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*'
+  Route:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: '$default'
+      Target: !Sub 'integrations/${Integration}'
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: [Route, Invoke]
+    Properties:
+      ApiId: !Ref Api
+      StageName: '$default'
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 15
+        ThrottlingBurstLimit: 40
+Outputs:
+  Url:
+    Value: !GetAtt Api.ApiEndpoint
+  Table:
+    Value: !Ref Scores

@@ -1,31 +1,47 @@
-// Corre Piura — juego runner para el workshop de AWS User Group Piura.
-// Pantalla completa, español por defecto, sol grande, responsive.
+// Corre Piura — carrera por la ribera, basada en el taller de AWS User Group Piura.
+import { startStride, advanceStride, runningPose } from "./stride.mjs";
+import { setupHistory } from "./history.mjs";
+
 (() => {
   "use strict";
 
   // ─── i18n ────────────────────────────────────────────────────────────────
+
   const I18N = {
     es: {
-      meters: "Metros", best: "Récord", water: "Agua",
-      subtitle: "¡Escapa de la crecida del río Piura!",
-      howto: "Salta algarrobos, casas y burritos. Recoge mangos. Si chocas, el agua se acerca…",
-      name: "Tu nombre", boy: "Muñequito", girl: "Muñequita", play: "¡Jugar!",
-      keys: "Espacio / ↑ / toque = saltar  ·  Doble salto en el aire  ·  P = pausa",
-      caught: "¡Te alcanzó el agua!", score: "Puntaje", newRecord: "¡Nuevo récord! 🎉",
-      again: "Jugar otra vez", paused: "Pausa", servedBy: "Servido por",
-      local: "local", lang: "EN", rotate: "Gira tu celular para jugar",
+      story:"Las lluvias de El Niño han hecho crecer el río Piura. ¡Salta los obstáculos, recoge mangos y escapa de la ola!",
+      name:"Tu nombre", placeholder:"Escribe tu nombre o apodo", boy:"Piuranito", girl:"Piuranita",
+      play:"Jugar", help:"Cómo jugar", note:"Tu apodo será público en el ranking.",
+      history:"El Niño en Piura", art:"Foto referencial", sources:"Fuentes", previous:"Anterior", next:"Siguiente", returnHome:"Volver al inicio",
+      invalid:"Usa de 1 a 20 letras o números. Empieza con una letra o un número.",
+      rankingHint:"Un récord por nombre. Vuelve con el mismo apodo para superarlo.",
+      keys:"Toca la pantalla o pulsa Espacio o ↑ para saltar. Mantén pulsado para ganar altura y vuelve a pulsar en el aire para un doble salto. Usa P para pausar.",
+      rules:"Tienes tres vidas. Con cada choque pierdes un corazón y la ola se acerca. Al tercer choque te alcanza.",
+      points:"Cada metro suma un punto y cada mango vale diez.",
+      caught:"¡Te alcanzó la ola!", newRecord:"¡Nuevo récord!", best:"Tu récord", again:"Otra partida", paused:"Pausa",
+      resume:"Continuar", home:"Inicio", lives:"Vidas", close:"Cerrar", fullscreen:"Pantalla completa",
+      loading:"Cargando…", saving:"Guardando…", empty:"Aún no hay puntajes. ¡Inaugura el ranking!",
+      failure:"No se pudo cargar el ranking.", saveError:"No se pudo guardar tu partida.",
+      retry:"Reintentar", retrySave:"Reintentar guardado", more:"Ver más"
     },
     en: {
-      meters: "Meters", best: "Best", water: "Water",
-      subtitle: "Escape the Piura river flood!",
-      howto: "Jump over carob trees, houses and donkeys. Grab mangos. If you crash, the water gets closer…",
-      name: "Your name", boy: "Boy", girl: "Girl", play: "Play!",
-      keys: "Space / ↑ / tap = jump  ·  Double jump in mid-air  ·  P = pause",
-      caught: "The water caught you!", score: "Score", newRecord: "New record! 🎉",
-      again: "Play again", paused: "Paused", servedBy: "Served by",
-      local: "local", lang: "ES", rotate: "Rotate your phone to play",
-    },
+      story:"El Niño rains have swollen the Piura River. Jump over obstacles, collect mangoes and outrun the wave!",
+      name:"Your name", placeholder:"Enter a name or nickname", boy:"Piura boy", girl:"Piura girl",
+      play:"Play", help:"How to play", note:"Your nickname will appear on the public leaderboard.",
+      history:"El Niño in Piura", art:"Reference photo", sources:"Sources", previous:"Previous", next:"Next", returnHome:"Back to start",
+      invalid:"Use 1–20 characters, starting with a letter or number.",
+      rankingHint:"One best score per name. Use the same nickname to beat your record.",
+      keys:"Tap, press Space or ↑ to jump. Hold for a higher jump. Tap again in the air to double jump. Press P to pause.",
+      rules:"You have three lives. Each hit costs one heart and brings the wave closer. The third hit ends your run.",
+      points:"Each meter earns one point. Each mango adds ten.",
+      caught:"The wave caught you!", newRecord:"New record!", best:"Your best", again:"Play again", paused:"Paused",
+      resume:"Continue", home:"Home", lives:"Lives", close:"Close", fullscreen:"Fullscreen",
+      loading:"Loading…", saving:"Saving…", empty:"No scores yet. Be the first to play!",
+      failure:"Couldn't load the leaderboard.", saveError:"Couldn't save your score.",
+      retry:"Retry", retrySave:"Retry saving", more:"Show more"
+    }
   };
+  const tr = key => I18N[lang][key];
 
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } },
@@ -33,7 +49,7 @@
   };
 
   // Spanish by default regardless of browser language
-  let lang = store.get("correPiuraLang", "es");
+  let lang = store.get("correPiuraLang", "es")==="en" ? "en" : "es";
   const $ = (id) => document.getElementById(id);
 
   function applyLang() {
@@ -42,7 +58,12 @@
       const key = el.getAttribute("data-i18n");
       if (I18N[lang][key] !== undefined) el.textContent = I18N[lang][key];
     });
-    $("langBtn").textContent = I18N[lang].lang;
+    $("langBtn").querySelector("span").textContent = lang.toUpperCase();
+    input.placeholder = tr("placeholder");
+    $("pauseBtn").ariaLabel = tr("paused");
+    $("fsBtn").ariaLabel = tr("fullscreen");
+    document.querySelectorAll(".close").forEach(el => el.ariaLabel = tr("close"));
+    lookup();
   }
 
   // ─── Canvas & viewport ────────────────────────────────────────────────────
@@ -52,34 +73,23 @@
   // Logical height is fixed; logical width adapts to the screen shape (phone,
   // tablet, desktop) so the game fills the screen without stretching.
   const LH = 480;
-  let LW = 960;
-  let HOME_X = Math.round(LW * 0.24);
-  const GROUND = Math.round(LH * 0.73);   // ≈352
-
+  let LW = 960, HOME_X = 230, skyPad = 0, floorPad = 0;
+  const GROUND = 350;
   function resizeCanvas() {
     const vw = window.innerWidth, vh = window.innerHeight;
-    LW = Math.max(720, Math.min(1200, Math.round(LH * vw / vh)));
-    HOME_X = Math.round(LW * 0.24);
-    const scale = Math.min(vw / LW, vh / LH);          // CSS px per logical px
-    const cssW = Math.round(LW * scale), cssH = Math.round(LH * scale);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);   // sharp on retina
-    canvas.style.width = cssW + "px";
-    canvas.style.height = cssH + "px";
-    canvas.width = Math.round(cssW * dpr);
-    canvas.height = Math.round(cssH * dpr);
-    ctx.setTransform(canvas.width / LW, 0, 0, canvas.height / LH, 0, 0);
-    if (typeof S !== "undefined" && S.player && S.mode !== "play") S.player.x = HOME_X;
-    checkOrientation();
+    LW = Math.max(480, Math.round(LH*vw/vh));
+    const old = HOME_X;
+    HOME_X = Math.round(clamp(LW*.25,140,290));
+    const dx = HOME_X-old;
+    S.player.x += dx; S.waterX += dx;
+    for(const obj of [...S.items,...S.obstacles,...S.particles]) obj.x += dx;
+    const scale = vw/LW, extra = Math.max(0, vh/scale-LH);
+    skyPad = extra*.58; floorPad = extra-skyPad;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.style.width = vw + "px";canvas.style.height = vh + "px";
+    canvas.width = Math.round(vw*dpr);canvas.height = Math.round(vh*dpr);
+    ctx.setTransform(scale*dpr,0,0,scale*dpr,0,skyPad*scale*dpr);
   }
-
-  // Phones held upright: ask to rotate and pause an ongoing run
-  function checkOrientation() {
-    const portraitPhone = window.innerHeight > window.innerWidth && window.innerWidth < 700;
-    const el = document.getElementById("rotate");
-    if (el) el.hidden = !portraitPhone;
-    if (portraitPhone && typeof S !== "undefined" && S.mode === "play") togglePause();
-  }
-  const WATER_START = 60;
   const GRAVITY  = 2300;
   const JUMP_V   = 800;
   const PX_PER_METER = 40;
@@ -92,8 +102,8 @@
   const S = {
     mode: "start",
     elapsed: 0, time: 0, speed: 340, dist: 0, mangos: 0,
-    best: Number(store.get("correPiuraBest", "0")) || 0,
-    player: null, waterX: WATER_START,
+    best: 0, lives: 3,
+    player: null, waterX: HOME_X-132,
     obstacles: [], items: [], particles: [],
     obstacleGap: 600, itemGap: 400, shake: 0,
     character: store.get("correPiuraChar", "chico"),
@@ -101,7 +111,7 @@
   };
 
   function newPlayer() {
-    return { x: HOME_X, y: GROUND - 54, w: 34, h: 54, vy: 0, onGround: true, jumps: 0, inv: 0 };
+    return { x: HOME_X, y: GROUND - 54, w: 34, h: 54, vy: 0, onGround: true, jumps: 0, inv: 0, step:startStride(340) };
   }
   S.player = newPlayer();
 
@@ -154,46 +164,152 @@
     if (S.mode === "play" && p.vy < -320) p.vy = -320;
   }
 
+
+  const input = $("playerName");
+  const publicName = () => input.value.normalize("NFC").trim().replace(/\s+/gu, " ");
+  const nameKey = name => name.toLowerCase().normalize("NFC");
+  const validName = name => /^[\p{L}\p{N}][\p{L}\p{N}\p{M} _'-]{0,19}$/u.test(name);
+  const bests = new Map();
+  let lookupTimer, runId = 0, lastRun, pendingSave;
+  async function api(url, options) {
+    const response = await fetch("api/" + url, { ...options, signal: AbortSignal.timeout(9000) });
+    if (!response.ok) throw new Error(String(response.status));
+    return response.json();
+  }
+  function remember(row) {
+    const key = nameKey(row.name);
+    const best = Math.max(row.score, bests.get(key) || 0);
+    bests.set(key, best);
+    if (nameKey(S.name) === key) {
+      S.best = best;
+      $("hudBest").textContent = best;
+    }
+    if (key === nameKey(publicName()) && S.mode === "start") {
+      $("note").textContent = tr("best") + " · " + best + " pts";
+    }
+  }
+  function lookup() {
+    clearTimeout(lookupTimer);
+    const name = publicName();
+    $("note").classList.remove("error");
+    $("note").textContent = tr("note");
+    if (!validName(name)) return;
+    const found = bests.get(nameKey(name));
+    if (found !== undefined) remember({ name, score:found });
+    lookupTimer = setTimeout(async () => {
+      try {
+        const { best } = await api("best?player=" + encodeURIComponent(name));
+        if (best) remember(best);
+      } catch { /* Playing stays available while offline. */ }
+    }, 420);
+  }
+
   function startGame() {
-    S.name = $("playerName").value.trim().slice(0, 20);
-    store.set("correPiuraName", S.name);
+    const name = publicName();
+    if (!validName(name)) {
+      $("note").textContent = tr("invalid");
+      $("note").classList.add("error");
+      input.focus();
+      return;
+    }
+    input.value = name;
+    runId++;
+    store.set("correPiuraName", name);
     Object.assign(S, {
-      mode: "play", elapsed: 0, speed: 340, dist: 0, mangos: 0,
-      player: newPlayer(), waterX: WATER_START,
-      obstacles: [], items: [], particles: [],
-      obstacleGap: 500, itemGap: 250, shake: 0,
+      mode:"play", name, best:bests.get(nameKey(name)) || 0, lives:3, elapsed:0,
+      speed:340, dist:0, mangos:0, player:newPlayer(), waterX:HOME_X - 132,
+      obstacles:[], items:[], particles:[], obstacleGap:500, itemGap:250, shake:0
     });
-    $("startScreen").hidden = true;
-    $("overScreen").hidden = true;
-    $("pauseScreen").hidden = true;
+    $("startScreen").hidden = $("overScreen").hidden = $("pauseScreen").hidden = true;
     $("hud").hidden = false;
     $("hudBest").textContent = S.best;
+    lastHud = "";
+    updateHud();
     canvas.focus();
+  }
+
+  async function save(run, id) {
+    $("retrySave").hidden = true;
+    $("result").textContent = tr("saving");
+    try {
+      const row = await api("score", {
+        method:"POST", headers: { "Content-Type":"application/json" }, body:JSON.stringify(run)
+      });
+      remember(row);
+      if (id === runId) {
+        $("result").textContent = row.improved ? tr("newRecord") : tr("best") + " · " + row.score + " pts";
+      }
+    } catch {
+      if (id === runId) {
+        $("result").textContent = tr("saveError");
+        $("retrySave").hidden = false;
+      }
+    }
   }
 
   function gameOver() {
     S.mode = "over";
     const meters = Math.floor(S.dist / PX_PER_METER);
     const score = meters + S.mangos * 10;
-    const isRecord = score > S.best;
-    if (isRecord) { S.best = score; store.set("correPiuraBest", String(score)); }
     $("finalScore").textContent = score;
     $("finalMeters").textContent = meters;
     $("finalMangos").textContent = S.mangos;
-    $("newRecord").hidden = !isRecord;
     $("overScreen").hidden = false;
     $("hud").hidden = true;
-    fetch("api/score", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ player: S.name || "anon", character: S.character, score, meters, mangos: S.mangos }),
-    }).catch(() => {});
-    setTimeout(() => $("againBtn").focus(), 300);
+    lastRun = { player:S.name, score, meters, mangos:S.mangos };
+    pendingSave = save(lastRun, runId);
+    $("againBtn").focus();
+  }
+  function goHome() {
+    S.mode = "start";
+    $("overScreen").hidden = $("pauseScreen").hidden = $("hud").hidden = true;
+    $("startScreen").hidden = false;
+    lookup();
+  }
+  function togglePause() {
+    if (S.mode === "play") {
+      S.mode = "pause"; $("pauseScreen").hidden = false; $("resume").focus();
+    } else if (S.mode === "pause") {
+      S.mode = "play"; $("pauseScreen").hidden = true; canvas.focus();
+    }
   }
 
-  function togglePause() {
-    if (S.mode === "play")  { S.mode = "pause"; $("pauseScreen").hidden = false; }
-    else if (S.mode === "pause") { S.mode = "play";  $("pauseScreen").hidden = true; }
+  let cursor, pageRequest = 0;
+  async function morePlayers(reset = false) {
+    const id = ++pageRequest;
+    const list = $("players"), more = $("more"), status = $("listStatus");
+    if (reset) { list.replaceChildren(); cursor = ""; }
+    more.hidden = true;
+    status.textContent = tr("loading");
+    try {
+      await pendingSave;
+      const data = await api("leaderboard?cursor=" + encodeURIComponent(cursor));
+      if (id !== pageRequest) return;
+      const seen = new Set([...list.children].map(li => li.dataset.key));
+      for (const player of data.players) {
+        const key = nameKey(player.name);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const li = document.createElement("li");
+        li.dataset.key = key;
+        if (key === nameKey(publicName())) li.classList.add("me");
+        for (const [tag, text] of [["i", seen.size], ["span", player.name], ["b", player.score + " pts"]]) {
+          const el = document.createElement(tag);
+          el.textContent = text;
+          li.append(el);
+        }
+        list.append(li);
+      }
+      cursor = data.next;
+      more.hidden = !cursor;
+      more.textContent = tr("more");
+      status.textContent = seen.size ? "" : tr("empty");
+    } catch {
+      if (id !== pageRequest) return;
+      status.textContent = tr("failure");
+      more.textContent = tr("retry");
+      more.hidden = false;
+    }
   }
 
   // ─── Update ───────────────────────────────────────────────────────────────
@@ -203,29 +319,36 @@
 
   function update(dt) {
     S.time += dt;
-    if (S.mode === "start" || S.mode === "over") {
-      S.dist += 120 * dt;
+    if (S.mode === "caught") {
+      S.waterX += dt*250;
+      if (S.waterX >= S.player.x+72) gameOver();
       updateParticles(dt);
       return;
     }
     if (S.mode !== "play") return;
-
     S.elapsed += dt;
-    S.speed = Math.min(840, 340 + S.elapsed * 9);
+    S.speed = Math.min(840, LW*.99, 340 + S.elapsed * 9);
     const move = S.speed * dt;
     S.dist += move;
 
     const p = S.player;
+    const oldX = p.x;
+    if (p.x < HOME_X) p.x = Math.min(HOME_X, p.x + 11 * dt);
     p.vy += GRAVITY * dt;
     p.y  += p.vy * dt;
     if (p.y >= GROUND - p.h) {
-      if (!p.onGround) burst(p.x + p.w / 2, GROUND, "#e8c48a", 4, 90);
+      if (!p.onGround) {
+        burst(p.x + p.w / 2, GROUND, "#e8c48a", 4, 90);
+        p.step = startStride(S.speed, true);
+      } else {
+        advanceStride(p.step, move + (p.x - oldX), S.speed);
+      }
       p.y = GROUND - p.h; p.vy = 0; p.onGround = true; p.jumps = 0;
     }
-    if (p.x < HOME_X) p.x = Math.min(HOME_X, p.x + 11 * dt);
     p.inv = Math.max(0, p.inv - dt);
 
-    S.waterX = WATER_START + Math.min(95, S.elapsed * 1.1);
+    const gap = [0, 35, 78, 125][S.lives] - Math.min(8, S.elapsed*.2);
+    S.waterX += (HOME_X - gap - S.waterX) * (1-Math.exp(-6*dt));
 
     // Obstacles
     S.obstacleGap -= move;
@@ -244,7 +367,10 @@
       const box = { x: o.x + def.hit.dx, y: o.y + def.hit.dy, w: def.hit.w, h: def.hit.h };
       if (p.inv <= 0 && overlap(hitbox, box)) {
         o.hitDone = true; o.vy = -420;
-        p.x -= 72; p.inv = 1.2; S.shake = 0.35;
+        S.lives--;
+        p.x -= 10; p.inv = 1.2; S.shake = 0.24;
+        updateHud();
+        if (!S.lives) { p.inv=0; S.mode="caught"; break; }
         burst(p.x + p.w, p.y + p.h / 2, "#ff5d5d", 14, 260);
       }
     }
@@ -268,7 +394,6 @@
 
     updateParticles(dt);
     S.shake = Math.max(0, S.shake - dt);
-    if (p.x <= S.waterX + 6) gameOver();
   }
 
   function updateParticles(dt) {
@@ -279,139 +404,44 @@
   }
 
   // ─── Draw ─────────────────────────────────────────────────────────────────
-  function drawSky() {
-    const g = ctx.createLinearGradient(0, 0, 0, GROUND);
-    g.addColorStop(0, "#3da8e0");
-    g.addColorStop(0.65, "#8ecfed");
-    g.addColorStop(1, "#ffe6b0");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, LW, GROUND);
 
-    // 🌞 BIG Piura sun — the city of eternal heat
-    const sx = LW * 0.86, sy = LH * 0.14;
-    const sunR = 72;   // big!
-
-    // wide glow
-    const sg = ctx.createRadialGradient(sx, sy, sunR * 0.2, sx, sy, sunR * 2.4);
-    sg.addColorStop(0, "rgba(255,224,80,0.9)");
-    sg.addColorStop(0.4, "rgba(255,200,50,0.4)");
-    sg.addColorStop(1,   "rgba(255,180,0,0)");
-    ctx.fillStyle = sg;
-    ctx.beginPath(); ctx.arc(sx, sy, sunR * 2.4, 0, Math.PI * 2); ctx.fill();
-
-    // inner halo
-    const sh = ctx.createRadialGradient(sx, sy, sunR * 0.1, sx, sy, sunR * 1.3);
-    sh.addColorStop(0, "rgba(255,245,180,1)");
-    sh.addColorStop(1, "rgba(255,210,60,0)");
-    ctx.fillStyle = sh;
-    ctx.beginPath(); ctx.arc(sx, sy, sunR * 1.3, 0, Math.PI * 2); ctx.fill();
-
-    // sun disk
-    ctx.fillStyle = "#ffd23f";
-    ctx.beginPath(); ctx.arc(sx, sy, sunR, 0, Math.PI * 2); ctx.fill();
-
-    // animated rays
-    ctx.save();
-    ctx.translate(sx, sy);
-    ctx.rotate(S.time * 0.12);
-    ctx.strokeStyle = "rgba(255,230,80,0.55)";
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const r1 = sunR + 10, r2 = sunR + 28 + (i % 2) * 14;
-      ctx.lineWidth = i % 2 === 0 ? 4 : 2.5;
-      ctx.beginPath();
-      ctx.moveTo(Math.cos(a) * r1, Math.sin(a) * r1);
-      ctx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2);
-      ctx.stroke();
+  // Panorama de la ribera. Las copias alternan orientación para unir los bordes.
+  const panorama = new Image();
+  panorama.src = "ribera.webp";
+  function drawWorld() {
+    const y = GROUND - 372;
+    ctx.fillStyle = "#57b7ce";
+    ctx.fillRect(-12, -skyPad-12, LW+24, GROUND+skyPad+15);
+    if (panorama.naturalWidth) {
+      const w = 372 * panorama.naturalWidth / panorama.naturalHeight;
+      const shift = S.dist * .072;
+      const first = Math.floor((shift - 12) / w);
+      for (let i = first; i*w-shift < LW+12; i++) {
+        ctx.save();
+        ctx.translate(i*w-shift + (i%2 ? w : 0),y);
+        if (i%2) ctx.scale(-1,1);
+        ctx.drawImage(panorama,0,0,w+.6,372);
+        ctx.restore();
+      }
+      if (skyPad>0) {
+        const sky = ctx.createLinearGradient(0,-skyPad,0,90);
+        sky.addColorStop(0,"#175e9a"); sky.addColorStop(.62,"#52b7cf"); sky.addColorStop(1,"#52b7cf00");
+        ctx.fillStyle = sky; ctx.fillRect(-12,-skyPad-12,LW+24,skyPad+103);
+      }
     }
-    ctx.restore();
-
-    // Clouds
-    ctx.fillStyle = "rgba(255,255,255,0.82)";
-    const cOff = (S.dist * 0.045) % (LW + 320);
-    for (let i = 0; i < 4; i++) {
-      const x = ((i * 300 - cOff) % (LW + 320) + (LW + 320)) % (LW + 320) - 160;
-      const y = 48 + (i % 2) * 44;
-      cloud(x, y, 0.9 + (i % 3) * 0.2);
-    }
-  }
-
-  function cloud(x, y, s) {
-    ctx.beginPath();
-    ctx.arc(x, y, 18 * s, 0, Math.PI * 2);
-    ctx.arc(x + 22 * s, y - 10 * s, 22 * s, 0, Math.PI * 2);
-    ctx.arc(x + 46 * s, y, 18 * s, 0, Math.PI * 2);
-    ctx.rect(x, y, 46 * s, 16 * s);
-    ctx.fill();
-  }
-
-  function drawHills() {
-    const off = S.dist * 0.08;
-    ctx.fillStyle = "#d9b98a";
-    ctx.beginPath(); ctx.moveTo(0, GROUND);
-    for (let x = 0; x <= LW; x += 10) {
-      const wx = x + off;
-      ctx.lineTo(x, GROUND * 0.6 + Math.sin(wx * 0.006) * 28 + Math.sin(wx * 0.017) * 10);
-    }
-    ctx.lineTo(LW, GROUND); ctx.closePath(); ctx.fill();
-
-    // Bridge
-    const seg = 620;
-    const bOff = (S.dist * 0.18) % seg;
-    for (let k = -1; k < Math.ceil(LW / seg) + 1; k++) drawBridge(k * seg - bOff + 120, GROUND * 0.56);
-
-    // BG houses & palms
-    const mSeg = 260;
-    const mOff = (S.dist * 0.35) % mSeg;
-    for (let k = -1; k < Math.ceil(LW / mSeg) + 2; k++) {
-      const x = k * mSeg - mOff;
-      const v = ((k + Math.floor(S.dist * 0.35 / mSeg)) % 3 + 3) % 3;
-      if (v === 0) bgHouse(x + 30, GROUND - 6);
-      else if (v === 1) bgPalm(x + 80, GROUND - 6);
-      else { bgHouse(x + 10, GROUND - 6); bgPalm(x + 150, GROUND - 6); }
-    }
-  }
-
-  function drawBridge(x, y) {
-    ctx.fillStyle = "rgba(120,104,92,0.55)";
-    ctx.fillRect(x, y, 380, 10); ctx.fillRect(x, y - 16, 380, 3);
-    for (let i = 0; i <= 10; i++) ctx.fillRect(x + i * 38, y - 16, 3, 16);
-    for (let i = 0; i < 3; i++) {
-      const ax = x + 20 + i * 120;
-      ctx.beginPath(); ctx.moveTo(ax, y + 10); ctx.lineTo(ax, y + 62); ctx.lineTo(ax + 14, y + 62);
-      ctx.quadraticCurveTo(ax + 50, y + 18, ax + 86, y + 62);
-      ctx.lineTo(ax + 100, y + 62); ctx.lineTo(ax + 100, y + 10); ctx.closePath(); ctx.fill();
-    }
-  }
-
-  function bgHouse(x, base) {
-    ctx.fillStyle = "#c98f5a"; ctx.fillRect(x, base - 46, 70, 46);
-    ctx.fillStyle = "#9b5f35"; ctx.fillRect(x - 6, base - 52, 82, 8);
-    ctx.fillStyle = "#6b3e22"; ctx.fillRect(x + 28, base - 28, 14, 28);
-    ctx.fillStyle = "#7fb3d5";
-    ctx.fillRect(x + 8, base - 36, 12, 10); ctx.fillRect(x + 50, base - 36, 12, 10);
-  }
-
-  function bgPalm(x, base) {
-    ctx.strokeStyle = "#8a6a43"; ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.moveTo(x, base); ctx.quadraticCurveTo(x + 8, base - 40, x + 2, base - 80); ctx.stroke();
-    ctx.fillStyle = "#4f8f3a";
-    for (let i = 0; i < 5; i++) {
-      const a = -Math.PI / 2 + (i - 2) * 0.6;
-      ctx.beginPath(); ctx.ellipse(x + 2 + Math.cos(a) * 20, base - 80 + Math.sin(a) * 10, 24, 7, a, 0, Math.PI * 2); ctx.fill();
-    }
-  }
-
-  function drawGround() {
-    ctx.fillStyle = "#d9a35f"; ctx.fillRect(0, GROUND, LW, LH - GROUND);
-    ctx.fillStyle = "#b9803f"; ctx.fillRect(0, GROUND, LW, 6);
-    ctx.fillStyle = "rgba(120,72,30,0.35)";
-    const off = S.dist % 60;
-    for (let x = -off; x < LW; x += 60) ctx.fillRect(x, GROUND + 22, 28, 4);
-    const off2 = (S.dist * 1.0) % 140;
-    for (let x = -off2; x < LW; x += 140) {
-      ctx.fillRect(x + 40, GROUND + 44, 10, 3);
-      ctx.fillRect(x + 90, GROUND + 36, 6, 3);
+    const floor = ctx.createLinearGradient(0,GROUND,0,LH+floorPad);
+    floor.addColorStop(0,"#ffdb8b"); floor.addColorStop(.14,"#ed9953");
+    floor.addColorStop(.24,"#b85c43"); floor.addColorStop(1,"#582f43");
+    ctx.fillStyle = floor; ctx.fillRect(-16,GROUND,LW+32,LH+floorPad-GROUND+16);
+    ctx.fillStyle = "#69334a"; ctx.fillRect(-16,GROUND-3,LW+32,4);
+    for(let r=0;r<Math.ceil((LH+floorPad-GROUND)/28);r++){
+      for(let i=-1;i<=LW/80+1;i++){
+        const x = i*80-(S.dist+r%2*40)%80, py=GROUND+28*r;
+        ctx.fillStyle = r ? "rgba(62,24,46,.32)" : "#ad6144";
+        ctx.fillRect(x,py+25,80,3); ctx.fillRect(x,py+2,3,24);
+        ctx.fillStyle = r ? "#ffbb731f" : "#fff0ad";
+        ctx.fillRect(x+3,py,77,4); ctx.fillRect(x+6,py+6,22,2);
+      }
     }
   }
 
@@ -493,72 +523,113 @@
     ctx.beginPath(); ctx.ellipse(x + 5, y - m.r - 2, 6, 3, -0.6, 0, Math.PI * 2); ctx.fill();
   }
 
+
   function drawPlayer() {
-    const p = S.player;
-    if (p.inv > 0 && Math.floor(S.time * 20) % 2 === 0) return;
-    const x = p.x, y = p.y;
-    const running = p.onGround && S.mode === "play";
-    const ph = running ? Math.sin(S.dist / 14) : (S.mode === "play" ? 0.6 : Math.sin(S.time * 8));
-    const chica = S.character === "chica";
-    const skin = "#b9784f";
-
-    ctx.strokeStyle = chica ? "#5a3e2b" : "#264b8c"; ctx.lineWidth = 6; ctx.lineCap = "round";
-    ctx.beginPath(); ctx.moveTo(x+14, y+38); ctx.lineTo(x+14+ph*9, y+53); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(x+20, y+38); ctx.lineTo(x+20-ph*9, y+53); ctx.stroke();
-
-    if (chica) {
-      ctx.fillStyle = "#ffffff"; ctx.fillRect(x+8, y+18, 18, 14);
-      ctx.fillStyle = "#e5446d";
-      ctx.beginPath(); ctx.moveTo(x+7, y+30); ctx.lineTo(x+27, y+30); ctx.lineTo(x+31, y+42); ctx.lineTo(x+3, y+42); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = "#ffb703"; ctx.fillRect(x+4, y+38, 26, 3);
-    } else {
-      ctx.fillStyle = "#ffffff"; ctx.fillRect(x+8, y+18, 18, 22);
-      ctx.fillStyle = "#d62828"; ctx.fillRect(x+8, y+18, 18, 4); ctx.fillRect(x+4, y+20+ph*2, 6, 3);
+    const p = S.player, girl = S.character === "chica";
+    const { bob, drive:stride, legs } = runningPose(p.step, p.onGround);
+    const scarf = girl ? "#ef2172" : "#e72b33";
+    const outline = "#301f30";
+    ctx.save();
+    ctx.fillStyle = "#642c3e55";
+    ctx.beginPath(); ctx.ellipse(p.x+14,GROUND+2,18,3,0,0,2*Math.PI); ctx.fill();
+    if (p.inv > 0 && Math.floor(S.time * 16)%2) ctx.globalAlpha = .5;
+    ctx.translate(p.x+16,p.y+54);
+    function round(x,y,a,b,c,angle=0) {
+      ctx.beginPath(); ctx.ellipse(x,y,a,b,angle,0,Math.PI*2);
+      ctx.fillStyle=c; ctx.fill(); ctx.strokeStyle=outline; ctx.lineWidth=1.35; ctx.stroke();
     }
-
-    ctx.strokeStyle = skin; ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.moveTo(x+10, y+22); ctx.lineTo(x+6-ph*7, y+34); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(x+24, y+22); ctx.lineTo(x+28+ph*7, y+34); ctx.stroke();
-
-    ctx.fillStyle = skin; ctx.beginPath(); ctx.arc(x+17, y+11, 8, 0, Math.PI*2); ctx.fill();
-    ctx.fillStyle = "#222"; ctx.beginPath(); ctx.arc(x+20, y+10, 1.3, 0, Math.PI*2); ctx.fill();
-    ctx.strokeStyle = "#5a2d14"; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(x+19, y+13, 3, 0.2, Math.PI-0.6); ctx.stroke();
-
-    if (chica) {
-      ctx.strokeStyle = "#1d1d1d"; ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.moveTo(x+10, y+8); ctx.quadraticCurveTo(x+4, y+18, x+6-ph*2, y+26); ctx.stroke();
+    function limb(coords,width,color) {
+      ctx.beginPath(); ctx.moveTo(coords[0],coords[1]);
+      for(let i=2;i<coords.length;i+=2)ctx.lineTo(coords[i],coords[i+1]);
+      ctx.lineCap="round"; ctx.lineJoin="round";ctx.strokeStyle=outline;ctx.lineWidth=width+2.3;ctx.stroke();
+      ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
     }
-
-    ctx.fillStyle = "#e9c46a";
-    ctx.beginPath(); ctx.ellipse(x+17, y+4, 15, 3.5, 0, 0, Math.PI*2); ctx.fill();
-    ctx.fillRect(x+10, y-5, 14, 9);
-    ctx.fillStyle = chica ? "#e5446d" : "#1d1d1d"; ctx.fillRect(x+10, y, 14, 3);
+    legs.forEach(({path,x,y,tilt},i) => {
+      limb(path,6.8, i===0?"#223558":"#34518a");
+      ctx.save();
+      ctx.translate(x,y);
+      ctx.rotate(tilt);
+      round(2,0,6.6,3.2, i===0?"#b92036":"#ec383d");
+      limb([-2,2,7,1],1.6,"#ffedc3");
+      ctx.restore();
+    });
+    ctx.translate(0,-bob);
+    limb([2,-32,6+stride*7,-25,11+stride*7,-31],5,"#b76941");
+    limb([-3,-21,1,-33],13,"#ffefc9");
+    const tail = Math.sin(S.time*17)*3;
+    limb([-1,-35,-15,-35+tail,-27,-39-tail,-37,-36+tail],4,scarf);
+    if(girl)limb([-5,-45,-14,-42,-18,-37+tail,-25,-34+tail],5,outline);
+    round(4,-44,10.4,10,"#dc8949");
+    round(-3,-46,5,7,outline);
+    round(9,-44,1.2,2,outline);
+    limb([7,-39,10,-38,12,-39],1,"#fff");
+    round(1,-54,10,7,"#ffbf46",-.15);
+    limb([-8,-52,10,-54],3,scarf);
+    round(1,-51,18,3,"#ffdb6d",-.14);
+    if(girl)round(-10,-54,3,3,"#ff60ad");
+    limb([-4,-35,6,-33],3.2,scarf);
+    const elbow = -4-stride*9;
+    limb([-4,-31,elbow,-24,elbow+6,-25+stride*6],5,"#d7844c");
+    round(-4,-30,4,4,"#fff4d8");
+    ctx.restore();
   }
 
+  // Una cresta enrollada, corrientes internas y gotas con trayectorias balísticas.
   function drawWater() {
-    const front = S.waterX, t = S.time, top = GROUND * 0.44;
+    const t=S.time, swell=Math.sin(t*3.5), surge=Math.sin(t*5);
     ctx.save();
-    const g = ctx.createLinearGradient(0, top, 0, LH);
-    g.addColorStop(0, "#6fc3ea"); g.addColorStop(1, "#1f6f99");
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.moveTo(-20, LH); ctx.lineTo(-20, top + 10);
-    for (let x = -20; x <= front - 20; x += 12) ctx.lineTo(x, top + Math.sin(x*0.05 + t*5)*6);
-    ctx.quadraticCurveTo(front+30, top-14, front+26+Math.sin(t*6)*4, top+40);
-    for (let y = top+40; y <= GROUND+6; y += 10) ctx.lineTo(front+10+Math.sin(y*0.08+t*7)*7, y);
-    ctx.lineTo(front+60, GROUND+10); ctx.lineTo(front+60, LH); ctx.closePath(); ctx.fill();
-
-    ctx.fillStyle = "rgba(255,255,255,0.85)";
-    for (let y = top; y <= GROUND; y += 18) {
-      const fx = front+10+Math.sin(y*0.08+t*7)*7;
-      ctx.beginPath(); ctx.arc(fx+3, y, 5+Math.sin(t*9+y)*2, 0, Math.PI*2); ctx.fill();
+    ctx.translate(S.waterX,GROUND);
+    const depth = LH+floorPad-GROUND+18;
+    const top=-153 + swell*7 - (3-S.lives)*9;
+    const lip=top+48+surge*6;
+    const wave=new Path2D();
+    wave.moveTo(-LW,depth);
+    wave.lineTo(-LW,top+60);
+    wave.lineTo(-199,top+60);
+    wave.bezierCurveTo(-134,top+46,-72,top-44,-17,top+4);
+    wave.bezierCurveTo(0,top+13,8,lip-14,2,lip);
+    wave.bezierCurveTo(-22,lip-38,-85,lip-8,-55,lip+48);
+    wave.bezierCurveTo(-42,-31,-29,-15,0,-5);
+    wave.bezierCurveTo(25,10,9,31,24,depth);
+    wave.closePath();
+    const foam=ctx.createLinearGradient(0,top-20,0,depth);
+    foam.addColorStop(0,"#b9ffff");foam.addColorStop(.13,"#13cec9");
+    foam.addColorStop(.32,"#037aae");foam.addColorStop(.58,"#064d89");foam.addColorStop(1,"#052443");
+    ctx.fillStyle=foam;ctx.fill(wave);
+    ctx.save();ctx.clip(wave);
+    ctx.lineCap="round";
+    for (let i=0;i<15;i++) {
+      const u=(i+t*2.5)%15, r=44+u*8;
+      ctx.strokeStyle=i%3===0?"#02346e66":"#78fff270";
+      ctx.lineWidth=i%3===0?5:1.6;
+      ctx.beginPath();ctx.moveTo(22,10+u*10);
+      ctx.bezierCurveTo(-r*1.5,4+u*4,-r*1.15,lip-r*.75,-16,lip-r*.67);
+      ctx.stroke();
     }
-    for (let x = 0; x < front; x += 34) {
-      ctx.beginPath(); ctx.arc(x+((t*40)%34), top+Math.sin(x*0.05+t*5)*6, 4, 0, Math.PI*2); ctx.fill();
+    for (let i=0;i<46;i++) {
+      const x=-((i*39+t*26)%220), y=depth-((t*42+i*51)%(depth-top));
+      ctx.beginPath(); ctx.arc(x,y,1+i%4,0,Math.PI*2);ctx.strokeStyle="#89faff88";ctx.lineWidth=1.2;ctx.stroke();
     }
-    ctx.fillStyle = "#7a4a26";
-    ctx.save(); ctx.translate(front-30, top+60+Math.sin(t*3)*6); ctx.rotate(Math.sin(t*2)*0.4);
-    ctx.fillRect(-14,-3,28,6); ctx.restore();
+    ctx.restore();
+    ctx.strokeStyle="#a5ffff";ctx.lineWidth=4;ctx.stroke(wave);
+    function bead(x,y,r,color="#efffff"){
+      ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.fillStyle=color;ctx.fill();
+    }
+    for(let i=0;i<29;i++){
+      const a=-2.75+i*.098;
+      const r=1+Math.sin(t*6+i)*.06;
+      const x=-47+49*Math.cos(a)*r,y=lip-2+59*Math.sin(a)*r;
+      bead(x,y,7+Math.sin(i*3+t*7)*2,"#a2f5ef");
+      bead(x,y-4,6+Math.cos(i+t*8)*2);
+    }
+    for(let i=0;i<36;i++){
+      const u=(t*(1+i%5*.17)+i*.731)%1;
+      const high=i%2===0;
+      const x=(high?-4:-28)+u*(18+i%8*4);
+      const y=high ? lip-19-u*(66+i%6*7)+150*u*u : -9-u*(68+i%4*12)+101*u*u;
+      bead(x,y,(1-u)*(2+i%5),"#ecffff");
+    }
+    for(let i=0;i<18;i++)bead(-70+i*5,3+Math.sin(t*10+i)*3,6+i%5,i%2?"#b5fffa":"#fff");
     ctx.restore();
   }
 
@@ -573,7 +644,7 @@
   function render() {
     ctx.save();
     if (S.shake > 0) ctx.translate(rand(-6,6)*S.shake*2, rand(-4,4)*S.shake*2);
-    drawSky(); drawHills(); drawGround();
+    drawWorld();
     for (const m of S.items) drawMango(m);
     for (const o of S.obstacles) drawObstacle(o);
     drawPlayer(); drawWater(); drawParticles();
@@ -585,31 +656,22 @@
   function updateHud() {
     if (S.mode !== "play") return;
     const meters = Math.floor(S.dist / PX_PER_METER);
-    const danger = clamp(1 - (S.player.x - S.waterX) / (HOME_X - WATER_START), 0, 1);
-    const key = `${meters}|${S.mangos}|${Math.round(danger * 100)}`;
-    if (key === lastHud) return;
+    const key = [meters,S.mangos,S.lives].join("|");
+    if (lastHud === key) return;
     lastHud = key;
     $("hudMeters").textContent = meters;
     $("hudMangos").textContent = S.mangos;
-    const bar = $("dangerBar");
-    bar.style.width = `${Math.round(danger * 100)}%`;
-    bar.style.background = danger > 0.66 ? "#ef476f" : danger > 0.33 ? "#ffd166" : "#3aa6d9";
+    $("hearts").ariaLabel = tr("lives") + " " + S.lives;
+    [...$("hearts").children].forEach((el, i) => el.classList.toggle("lost", i >= S.lives));
   }
 
   // ─── Event listeners ─────────────────────────────────────────────────────
   const JUMP_KEYS = new Set(["Space", "ArrowUp", "KeyW"]);
   window.addEventListener("keydown", (e) => {
-    if (e.target?.tagName === "INPUT") {
-      if (e.code === "Enter" && S.mode === "start") { e.preventDefault(); startGame(); }
-      return;
-    }
-    if (JUMP_KEYS.has(e.code)) {
-      if (S.mode === "play") { e.preventDefault(); if (!e.repeat) jump(); }
-    } else if (e.code === "KeyP" || e.code === "Escape") {
-      togglePause();
-    } else if (e.code === "Enter" && (S.mode === "start" || S.mode === "over")) {
-      e.preventDefault(); startGame();
-    }
+    if (document.querySelector("dialog[open]") || e.target.tagName === "INPUT") return;
+    if (JUMP_KEYS.has(e.code) && S.mode === "play") {
+      e.preventDefault(); if (!e.repeat) jump();
+    } else if ((e.code === "KeyP" || e.code === "Escape") && !e.repeat) togglePause();
   });
   window.addEventListener("keyup", (e) => { if (JUMP_KEYS.has(e.code)) releaseJump(); });
 
@@ -643,53 +705,49 @@
   }
   document.addEventListener("fullscreenchange", resizeCanvas);
   document.addEventListener("webkitfullscreenchange", resizeCanvas);
-  $("pauseScreen").addEventListener("pointerdown", togglePause);
+  $("pauseBtn").addEventListener("click", togglePause);
+  $("resume").addEventListener("click", togglePause);
   document.addEventListener("visibilitychange", () => { if (document.hidden && S.mode === "play") togglePause(); });
 
-  $("playBtn").addEventListener("click", () => { enterFullscreen(); startGame(); });
+  $("setup").addEventListener("submit", e => { e.preventDefault(); startGame(); });
+  input.addEventListener("input", lookup);
   $("againBtn").addEventListener("click", startGame);
-  $("langBtn").addEventListener("click", () => {
+  $("retrySave").addEventListener("click", () => { pendingSave = save(lastRun,runId); });
+  document.querySelectorAll(".back").forEach(btn => btn.onclick = goHome);
+  $("langBtn").onclick = () => {
     lang = lang === "es" ? "en" : "es";
     store.set("correPiuraLang", lang);
     applyLang();
-    loadInfo();
+  };
+  $("helpBtn").onclick = () => $("help").showModal();
+  setupHistory($, tr);
+  document.querySelectorAll(".close").forEach(btn => btn.onclick = () => btn.closest("dialog").close());
+  document.querySelectorAll(".ranking").forEach(btn => btn.onclick = () => {
+    $("board").showModal();
+    $("board").scrollTop = 0;
+    morePlayers(true);
   });
-
-  document.querySelectorAll(".char").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      S.character = btn.dataset.char;
-      store.set("correPiuraChar", S.character);
-      document.querySelectorAll(".char").forEach((b) => {
-        const sel = b === btn;
-        b.classList.toggle("selected", sel);
-        b.setAttribute("aria-checked", String(sel));
-      });
-    });
-    const sel = btn.dataset.char === S.character;
-    btn.classList.toggle("selected", sel);
-    btn.setAttribute("aria-checked", String(sel));
-  });
-
-  // ─── Container info ───────────────────────────────────────────────────────
-  function loadInfo() {
-    fetch("api/info", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((info) => { $("host").textContent = info.hostname; $("version").textContent = info.version; })
-      .catch(() => { $("host").textContent = I18N[lang].local; $("version").textContent = "-"; });
+  $("more").onclick = () => morePlayers();
+  function selectCharacter(name) {
+    S.character = name;
+    store.set("correPiuraChar", name);
+    $("startScreen").dataset.char = name;
+    document.querySelectorAll(".char").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.char === name)));
   }
-
-  // ─── Init ─────────────────────────────────────────────────────────────────
-  $("playerName").value = S.name;
+  document.querySelectorAll(".char").forEach(btn => btn.onclick = () => selectCharacter(btn.dataset.char));
+  selectCharacter(S.character === "chica" ? "chica" : "chico");
+  input.value = S.name;
   applyLang();
-  loadInfo();
 
   let last = performance.now();
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    update(dt);
-    render();
-    updateHud();
+    if (S.mode !== "start" && S.mode !== "over") {
+      update(dt);
+      render();
+      updateHud();
+    }
     requestAnimationFrame(frame);
   }
   resizeCanvas();
