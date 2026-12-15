@@ -1,6 +1,6 @@
 # Corre Piura
 
-**[Jugar en el navegador](https://v9pscz3l0d.execute-api.us-east-2.amazonaws.com/)** · [Cómo jugar](#cómo-jugar) · [Ejecutar en local](#ejecutar-en-local) · [Desplegar en AWS](#desplegar-en-aws)
+**[Jugar en el navegador](https://corre-piura.arnold-chinchay22.workers.dev)** · [Cómo jugar](#cómo-jugar) · [Ejecutar en local](#ejecutar-en-local) · [Desplegar en AWS](#desplegar-en-aws)
 
 Corre por la ribera del río Piura, salta los obstáculos y recoge mangos antes de que te alcance la ola. Cada choque te cuesta un corazón y acerca el agua. ¿Cuántos metros puedes recorrer con tres vidas?
 
